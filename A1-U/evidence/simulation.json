@@ -1,0 +1,76 @@
+{
+  "base_manifest": "80f80e1f4583e29b5b1a42bbc61816bf4c2792f133c6f6af4ff9fbfb35eb21f9",
+  "simulations": [
+    {
+      "arms": [
+        "S",
+        "H",
+        "U",
+        "A1",
+        "A1T"
+      ],
+      "arrivals": 209235,
+      "blocks_per_primary": 20,
+      "bootstrap_per_primary": 16000,
+      "cells": 60,
+      "events": 418470,
+      "failed": 0,
+      "fallbacks": 0,
+      "scored": 156405,
+      "synthetic": true,
+      "trials": 300
+    },
+    {
+      "arms": [
+        "S",
+        "H",
+        "U",
+        "A1",
+        "A1T",
+        "short_split"
+      ],
+      "arrivals": 148050,
+      "blocks_per_primary": 12,
+      "bootstrap_per_primary": 16000,
+      "cells": 36,
+      "events": 296100,
+      "failed": 0,
+      "fallbacks": 0,
+      "scored": 111054,
+      "synthetic": true,
+      "trials": 216
+    },
+    {
+      "arms": [
+        "first"
+      ],
+      "arrivals": 16939,
+      "assignments": [
+        13,
+        11
+      ],
+      "cells": 24,
+      "events": 33878,
+      "failed": 0,
+      "fallbacks": 0,
+      "not_triggered": 0,
+      "scored": 12819,
+      "short_window": 0,
+      "synthetic": true,
+      "trials": 24
+    }
+  ],
+  "tests": [
+    "test_audit_corruption",
+    "test_concurrent_sticky_fallback",
+    "test_endogenous_paths_and_realized_side",
+    "test_force_equal_and_unequal",
+    "test_invalid_plans",
+    "test_known_global_differences",
+    "test_missing_and_stratified_intervals",
+    "test_no_trigger_short_window_and_failed_target",
+    "test_one_intervention",
+    "test_rule",
+    "test_same_work_and_age_only"
+  ]
+}

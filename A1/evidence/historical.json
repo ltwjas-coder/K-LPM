@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "A0-M1/crosscheck.py": "31251ac9a7d069a579db3b81580cd05853fcce16121282d930a50889da670f8a",
+    "M1/klpm_m1.zip": "548326faf9709bf454564daa8790ffed61d73dcb99704e8f5aab2e5e4325cf4c",
+    "M12/klpm_m12.zip": "2b59ac1b06877207b31b65c144f248b5c7f8f244e28cbc13d3f5bbd6c8831f17",
+    "shared/replay_u137.py": "f9587d50f5c8a6a8b88fbb6407713bf47f782091af997f3d0433f9ea02d2f30e"
+  },
+  "historical_trials": 360,
+  "projection_fields": 13,
+  "proxy_evt_S_including_warmup": 83469,
+  "proxy_evt_events": 166938,
+  "reference_fields": 21,
+  "reference_rows": 1080,
+  "sources": {
+    "tie137_A_20261223_092748_summary.zip": "12c6865bfd6918f8d6606fb4b5fb4aa1fc58f5c459b6005a02272937d424024b",
+    "tie137_B_20261223_092751_summary.zip": "078cf64696ea48e00958be2f1d0beacf9b63db658a00b6f19aa2a146de51cf4c"
+  }
+}

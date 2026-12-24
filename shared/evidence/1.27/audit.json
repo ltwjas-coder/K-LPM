@@ -1,0 +1,17 @@
+{
+  "inputs": {
+    "exp123cu130_A_20261221_062910_summary.zip": "973d8edd5b5f71aae8dac69b98b605c712fbc7aa646b683898360e34f466d27a",
+    "exp123cu130_B_20261221_062914_summary.zip": "681c9ea21c1410d31d0628f5cea8a3028dce9303865e8eb083262ec4e2ebdce5",
+    "overnight127_A_20261221_070406_summary.zip": "7d4001a7b86ef2b4af2085d34106cc0d8633114d87c5f446b8dd3316d7c3ba31",
+    "overnight127_B_20261221_070410_summary.zip": "6e91a88ac80d1fe008fa038ae1f7fe7a47184b502006bb35ff56bf34f7958f43"
+  },
+  "source": "8e381c89a26d8d267a1237ffdfd79f531bd8304c81e0f8e04cd5d155718df807",
+  "prior_through": 126,
+  "synthetic": false,
+  "collection_verified": true,
+  "interval_available": true,
+  "model_sha256": "c45ddca6a8c8f20a3bed7723fb81b7fa69042b75d0f7eb77cfc4276a8fd394f2",
+  "pairs": 42548,
+  "calibration": "1.23 sequential addition in ms",
+  "baseline_exact": true
+}

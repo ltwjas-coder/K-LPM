@@ -1,0 +1,17 @@
+{
+  "guard_bayes_change": 1305,
+  "guard_bayes_cut": 759,
+  "guard_bayes_cut_p_one": 491,
+  "guard_bayes_start": 759,
+  "guard_bayes_start_p_one": 491,
+  "shortest_change": 1893,
+  "shortest_cut": 1845,
+  "shortest_cut_p_one": 1190,
+  "shortest_start": 1845,
+  "shortest_start_p_one": 1190,
+  "split_change": 1178,
+  "split_cut": 683,
+  "split_cut_p_one": 483,
+  "split_start": 683,
+  "split_start_p_one": 483
+}

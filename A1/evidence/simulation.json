@@ -1,0 +1,62 @@
+{
+  "dependencies": {
+    "M1/src/design.py": "ac7a1f3408189bb672141891e747dd6e1ad5b08a86b6f0b42cb666c798cece6b",
+    "M1/src/frozen129.json": "dafd1a2d1b4721f4d617f6b75028d95df9eeebcbacf37213206904a3444c230f",
+    "M1/src/router.py": "8b15596c6f8ffd6b722994d15d587a84d6bd9dee118273504521c960c52c3d3a",
+    "M1/src/run.py": "98bd600a032365d1485adcc9979723f107ae97a7e04033f40bef34b2f8a206f9",
+    "M1/src/traffic.py": "a04efb8ccf52ac27d1f504875bef93d220229b645f3167d6509dd2b260d31a54",
+    "M12/src/evt.py": "29f729eb11f23dc20aee4679d4e9f33de6864bd97175a6b85ca679ee29582775",
+    "M12/src/m2design.py": "a7025c5976c575014f196ac774971ff22459b0629856eda7192384a7f10e7980",
+    "M12/src/m2online.py": "89209c3f9c756c40890b69a0f50c3ef9f6a97f0b44e43553e8602f2e412613f4"
+  },
+  "simulations": [
+    {
+      "arms": [
+        "S",
+        "H",
+        "U",
+        "A1"
+      ],
+      "arrivals": 67416,
+      "contrasts_by_host_rep": 24,
+      "events": 134832,
+      "failed": 0,
+      "fallbacks": 0,
+      "paired_cells": 24,
+      "scored": 49868,
+      "synthetic": true,
+      "trials": 96
+    },
+    {
+      "arms": [
+        "S",
+        "H",
+        "U",
+        "A1",
+        "short_split"
+      ],
+      "arrivals": 208810,
+      "contrasts_by_host_rep": 80,
+      "events": 417620,
+      "failed": 0,
+      "fallbacks": 0,
+      "paired_cells": 60,
+      "scored": 156230,
+      "synthetic": true,
+      "trials": 300
+    }
+  ],
+  "tests": [
+    "test_anomalies_latch_S",
+    "test_audit_rejects_tamper",
+    "test_cartesian_policy",
+    "test_concurrent_send_and_reset",
+    "test_conflict_and_ties",
+    "test_delayed_publication_and_reverse_order",
+    "test_failure_no_cache_and_reuse",
+    "test_first_then_error_and_drop",
+    "test_metrics_preserve_failures",
+    "test_pairing_rejects_tamper",
+    "test_streaming_client_mock"
+  ]
+}

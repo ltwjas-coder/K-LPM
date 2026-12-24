@@ -1,0 +1,47 @@
+﻿KLPM 1.37　等长队列的路由选择
+A　COMPLETED　实测 462 轮　[]
+B　COMPLETED　实测 462 轮　[]
+纳入 924 轮，计分窗口 470,841 次请求，失败 0 次，扩展 92 个完整三轮组。
+两机固定阶段共 648 轮通过轨迹和决策复核。
+计分窗口内成功请求的每轮平均 TTFT 为主指标。对照减候选为正表示候选等待更短。
+A 机制分析仅作描述。三个场景等权，按主机与重复号配对，每组比较覆盖 16 个配对块。
+A　分情形规则相对原规则 -1.669 ms。
+A　双侧空闲处理的平均贡献 -2.346 ms。
+A　等长非空处理的平均贡献 +0.676 ms。
+A　两项组合超出单项相加的贡献 +6.723 ms。
+A　分情形规则相对平局轮换 -7.285 ms。
+B 独立验证。每台 20 个重复，每个重复先对三个场景等权，再分主机按配对块重采样 16,000 次。
+四项比较经 Bonferroni 校正，单项双侧区间为 98.75%。P99 非劣余量按对照 P99 的 1.02 倍减候选 P99 计算。
+B　对照 guard_bayes，平均 TTFT 节省 +1.942 ms，区间 [-0.447, +4.321] ms，未通过。
+B　对照 guard_bayes，P99 非劣余量 +41.443 ms，区间 [+20.865, +61.122] ms，通过。
+B　对照 shortest，平均 TTFT 节省 -7.325 ms，区间 [-9.960, -4.623] ms，未通过。
+B　对照 shortest，P99 非劣余量 +24.708 ms，区间 [-2.913, +51.996] ms，未通过。
+B　泊松定长 相对 guard_bayes 节省平均 +1.294 ms，P99 +30.030 ms，仅作描述。
+B　泊松定长 相对 shortest 节省平均 -13.932 ms，P99 -14.789 ms，仅作描述。
+B　泊松变长 相对 guard_bayes 节省平均 -0.210 ms，P99 -18.169 ms，仅作描述。
+B　泊松变长 相对 shortest 节省平均 -7.621 ms，P99 -20.498 ms，仅作描述。
+B　突发变长 相对 guard_bayes 节省平均 +4.741 ms，P99 +36.109 ms，仅作描述。
+B　突发变长 相对 shortest 节省平均 -0.422 ms，P99 +34.035 ms，仅作描述。
+B 未达到全部目标。请分别解读平均等待、尾部非劣和运行质量。
+C 弹性扩展只汇总主机内完整三策略组，不追加到 B 验证样本。
+C 扩展　A burst_mix 55% 共 7 组，平均 TTFT（ms） guard_bayes 290.861，split 286.852，shortest 282.268
+C 扩展　A poisson_fixed 55% 共 8 组，平均 TTFT（ms） guard_bayes 295.105，split 295.077，shortest 284.167
+C 扩展　A poisson_mix 55% 共 8 组，平均 TTFT（ms） guard_bayes 221.019，split 220.004，shortest 213.531
+C 扩展　A burst_mix 80% 共 8 组，平均 TTFT（ms） guard_bayes 569.683，split 569.432，shortest 562.325
+C 扩展　A poisson_fixed 80% 共 7 组，平均 TTFT（ms） guard_bayes 479.022，split 495.327，shortest 453.843
+C 扩展　A poisson_mix 80% 共 8 组，平均 TTFT（ms） guard_bayes 281.757，split 282.084，shortest 272.118
+C 扩展　B burst_mix 55% 共 8 组，平均 TTFT（ms） guard_bayes 318.284，split 314.493，shortest 307.529
+C 扩展　B poisson_fixed 55% 共 8 组，平均 TTFT（ms） guard_bayes 324.006，split 318.200，shortest 306.138
+C 扩展　B poisson_mix 55% 共 8 组，平均 TTFT（ms） guard_bayes 227.694，split 227.464，shortest 221.891
+C 扩展　B burst_mix 80% 共 7 组，平均 TTFT（ms） guard_bayes 649.385，split 631.956，shortest 636.867
+C 扩展　B poisson_fixed 80% 共 8 组，平均 TTFT（ms） guard_bayes 584.878，split 571.722，shortest 565.692
+C 扩展　B poisson_mix 80% 共 7 组，平均 TTFT（ms） guard_bayes 296.160，split 301.419，shortest 291.794
+
+按实际路由状态统计，仅作机制诊断。以下数字无法推断未选副本的表现。
+A guard_bayes　双空闲且命中预测不同 1178 次，选择较低命中 637 次。等长非空 6418 次，选择较高预计成本 2455 次。
+A split　双空闲且命中预测不同 1456 次，选择较低命中 0 次。等长非空 6416 次，选择较高预计成本 0 次。
+A shortest　双空闲且命中预测不同 1159 次，选择较低命中 624 次。等长非空 7232 次，选择较高预计成本 3003 次。
+B guard_bayes　双空闲且命中预测不同 2914 次，选择较低命中 1586 次。等长非空 16464 次，选择较高预计成本 6269 次。
+B split　双空闲且命中预测不同 3548 次，选择较低命中 0 次。等长非空 16287 次，选择较高预计成本 0 次。
+B shortest　双空闲且命中预测不同 2741 次，选择较低命中 1449 次。等长非空 18309 次，选择较高预计成本 7902 次。
+ties.csv 按在途状态和估计命中是否相等分组。主比较用全程结果，不按事后状态筛选。
