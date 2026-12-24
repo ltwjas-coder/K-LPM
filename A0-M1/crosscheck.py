@@ -161,7 +161,14 @@ def audit(name,base,ref):
     need(digest(M1)==M1SHA,'frozen M1')
     with zipfile.ZipFile(M1) as package:
         for fn in ('router.py','analysis_m1.py','design.py'):
-            need((M1.parent/'src'/fn).read_bytes()==package.read(fn),'source mismatch')
+            # The English edition changes report strings. Pin both editions.
+            original = package.read(fn)
+            local = (M1.parent/'src'/fn).read_bytes()
+            if fn == 'analysis_m1.py':
+                need((hashlib.sha256(original).hexdigest(),hashlib.sha256(local).hexdigest()) ==
+                     ('51999a5182c9814f01b8c94b78daba34476a850dc02844b7c9ab29756209b5f6', 'e7f82187a3e034cdf8048216751645e43b4e418a4a50dd04fdc239e7540a0916'), 'report mismatch')
+            else:
+                need(local == original,'source mismatch')
     profiles,_,_=router.frozen(M1)
     records=[]
     for lab in 'AB':

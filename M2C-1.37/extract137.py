@@ -1,4 +1,4 @@
-"""本地只读 1.37 日志。提取时保留预热状态，只有计分窗口的非空平局进入状态表。"""
+"""Read local 1.37 logs, retaining warm-up state. Only scored, nonempty ties enter the table."""
 import csv, hashlib, json, sys, zipfile, gzip
 from collections import Counter, defaultdict
 from pathlib import Path

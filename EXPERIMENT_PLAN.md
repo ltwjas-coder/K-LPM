@@ -1,33 +1,40 @@
-# 后续实验设计
+# Planned experiments
 
-以下是截至 2026-12-24 的研究问题与判据。已完成的实测见[实验账本](EXPERIMENT_LOG.md)。1.38、M1、M2 与后续算法在本版中均无已验收的新增在线性能结论。
+These questions and decision criteria reflect the plan as of 24 December 2026. The [experiment log](EXPERIMENT_LOG.md) covers completed measurements. This edition contains no new validated online performance findings for 1.38, M1, M2 or the subsequent algorithms.
 
-## 1.38 · 分开比较队长规则和平局规则
+## 1.38 · Separate the effects of queue length and tie-breaking
 
-1.37B 中 Split 同时改了两类选择。接下来用四种策略交叉比较两个因素。
+Split changed two routing decisions in 1.37B. The next experiment crosses the rules for unequal queues with the rules for ties.
 
-| 在途数不等时 | 平局按序号轮换 | 平局按预计成本选择 |
+| Unequal numbers of outstanding requests | Break ties by request parity | Break ties by estimated cost |
 |---|---|---|
-| 使用原带负载保护规则 | rotate | split |
-| 始终选短侧 | shortest | short_split |
+| Retain the original load guard | rotate | split |
+| Always choose the shorter queue | shortest | short_split |
 
-以平均 TTFT 的 shortest 减 short_split 估计平局规则的增益，以 split 减 short_split 估计强制选短的增益。交互项为前一个增益减去 rotate 与 split 的均值差。尾部另看 1.02 倍 shortest 的 P99 减去 short_split 的 P99。四项各报双侧 98.75% 区间。推进候选需同时满足平均收益和尾部余量的区间下界为正、计分无失败、吞吐降低不超过 1%、2 秒 SLO 达标率不降。
+We estimate the benefit of cost-based tie-breaking as the mean TTFT of shortest minus that of short_split. The benefit of always choosing the shorter queue is the mean TTFT of split minus that of short_split. The interaction is the first benefit minus the mean difference between rotate and split. The tail metric is `1.02 × P99(shortest) − P99(short_split)`.
 
-## M1 与 M2 · 在途请求的时间成本
+Each of these four comparisons uses a two-sided 98.75% interval. To advance, a candidate must meet all four conditions.
 
-M1 在队长不等时固定选短，平局比较轮换 S、当前预计成本 H、在途预计成本 W 和两项之和 HW。主量为平均 TTFT 的 S 减 H、H 减 HW，各报双侧 97.5% 区间。W 未扣除已经完成的工作。M1 与 1.38 使用各自的配对块。
+- The lower bounds for both the mean saving and the P99 margin are positive.
+- No scored request fails.
+- Throughput falls by at most 1%.
+- The share of requests meeting the two-second service level objective does not fall.
 
-| 阶段 | 研究问题 | 设计 |
+## M1 and M2 · Time cost of outstanding requests
+
+M1 always chooses the shorter queue when lengths differ. For ties it compares rotation (S), the estimated cost of the incoming request (H), estimated in-flight work (W) and their sum (HW). The primary contrasts are S minus H and H minus HW in mean TTFT, each with a two-sided 97.5% interval. W does not subtract work already completed. M1 and 1.38 use separate paired blocks.
+
+| Phase | Question | Design |
 |---|---|---|
-| M2A | 背景请求先发与工作量如何共同影响目标？ | 交叉控制长度、间隔、目标去向和物理侧 |
-| M2B | 两侧各一条在途、目标同命中时怎样选择？ | 对照轮换、随机、派发先后和 W，主要看全量 TTFT |
-| M2C | 深队列中首词元进度与派发先后冲突时怎样选？ | [首次合格机会随机干预](M2C-1.37/M2C先导方案.md)，保留未触发和失败，先导用于估计可行性 |
+| M2A | How do a background request's head start and workload jointly affect the target? | Vary length, time gap, target destination and physical replica in a crossed design. |
+| M2B | With one outstanding request on each replica and equal predicted hits for the target, which replica should receive it? | Compare rotation, random choice, dispatch order and W. Evaluate TTFT across all requests. |
+| M2C | In deep queues, what if first-token progress and dispatch order point to different replicas? | [Randomize the first eligible opportunity](M2C-1.37/pilot.md). Retain failures and trials with no trigger. Use the pilot to assess feasibility. |
 
-M12 是 M1 和 M2 的组合安排，样本只计一次。[M1 设计](M1/src/design.py) · [M2 设计](M12/src/m2design.py) · [事件记录](M12/src/evt.py) · [状态与回放](M12/src/m2online.py)
+M12 combines M1 and M2 in a single schedule. Count each sample once. [M1 design](M1/src/design.py) · [M2 design](M12/src/m2design.py) · [Event journal](M12/src/evt.py) · [State and replay](M12/src/m2online.py)
 
-## 算法与后续请求
+## Routing algorithms and subsequent requests
 
-- [A1](A1/README.md) 比较在途数、预计命中与尚未发布首词元的请求数。所有策略使用同一事件通道，只消费决策时已经发布的信息。事件异常回退并记账。
-- [A1-U](A1-U/README.md) 加入 A1T，只在三项都相等时按待处理 token 量打破平局。预设的两个全量均值差为 A1 减 A1T、U 减 A1。单次干预与持续策略分开分析。U 是客户端估算量。
-- [M3](M-LIT/M3先导与决策树.md) 拟只改变第一次选边，分别记录该请求、随后 32 条以及合计等待。按需对照前缀版本、到达间隔和物理副本。该设计仍处于建议阶段。
-- 后续独立验证需要预先划分开发与留出数据，冻结算法、样本量、停止规则和性能判据。历史诊断不计入新增样本。
+- [A1](A1/README.md) compares outstanding counts, predicted cache hits and the number of requests whose first-token events have yet to be published. All policies use the same event journal and consume only events published by the decision cutoff. They record event anomalies and fall back to a predefined rule.
+- [A1-U](A1-U/README.md) adds A1T, which uses pending tokens only when all three quantities tie. The prespecified full-stream mean contrasts are A1 minus A1T and U minus A1. Analyze one-time interventions separately from sustained policies. U is a client-side estimate.
+- [M3](M-LIT/m3-pilot.md) proposes changing only the first routing decision and measuring the wait for that request, the next 32 requests and the combined window. Where needed, control for prefix version, arrival gap and physical replica. This design remains a proposal.
+- Before independent validation, separate development and holdout data and freeze the algorithm, sample size, stopping rule and performance criteria. Historical diagnostics add no new observations.

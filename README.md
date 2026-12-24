@@ -1,40 +1,42 @@
-# K-LPM · 缓存感知路由与首词元延迟
+# K-LPM · Cache-aware routing and time to first token
 
-在两个推理副本之间选路时，**多命中一些前缀，能让整条请求流更快吗？** 这里记录了从双发测量、离线回放到连续单发验证的一系列实验。K-LPM 是本研究的项目名。研究对象是跨副本路由，副本内部使用 SGLang 的 LPM 调度。
+**When a router can choose between two inference replicas, does reusing more cached tokens make the whole request stream faster?** K-LPM studies routing between replicas, each running SGLang with longest-prefix-match (LPM) scheduling. The experiments progress from sending the same request to both replicas and replaying routing decisions offline to sending each request to just one replica under continuous traffic.
 
-[实验账本](EXPERIMENT_LOG.md) · [1.37 分析](路由分析-1.37/局部缓存收益与全局推理性能.md) · [复算脚本](verify_results.py) · [早期论文草稿](paper-v3.md) · [后续实验设计](EXPERIMENT_PLAN.md)
+[Experiment log](EXPERIMENT_LOG.md) · [Request-level analysis](analysis-1.37/README.md) · [Verification script](verify_results.py) · [Early paper draft](paper-v3.md) · [Experiment plan](EXPERIMENT_PLAN.md)
 
-## 主要结果
+## Main result
 
-在实验 1.37B 的合成负载下，与最短队列策略 Shortest 相比，Split 每个请求平均多命中 **45.84 个 token**，平均首词元延迟（TTFT）却增加了 **7.325 ms**。40 个配对块的命中量全部增加，其中 35 个块的等待时间也增加。
+On the synthetic workload in experiment 1.37B, Split reused **45.84 more tokens per request** than Shortest, yet increased mean time to first token (TTFT) by **7.325 ms**. Split increased cache hits in all 40 paired blocks and increased mean TTFT in 35.
 
-| 指标 | Shortest | Split | Split 减 Shortest |
+| Metric | Shortest | Split | Split minus Shortest |
 |---|---:|---:|---:|
-| 实际命中量，token / 请求 | 2,622.24 | 2,668.08 | +45.84 |
-| 平均 TTFT，ms | 360.91 | 368.23 | +7.325 |
-| 各轮 P99 的均值，ms | 1,256.25 | 1,256.66 | +0.417 |
+| Cached tokens reused per request | 2,622.24 | 2,668.08 | +45.84 |
+| Mean TTFT (ms) | 360.91 | 368.23 | +7.325 |
+| Mean of trial P99 values (ms) | 1,256.25 | 1,256.66 | +0.417 |
 
-差值用未舍入的数计算。平均 TTFT 差的双侧 98.75% 区间为 **[+4.623, +9.960] ms**。预设的 P99 非劣检验使用 `1.02 × P99(Shortest) − P99(Split)`，余量为 +24.708 ms，区间为 [−2.913, +51.996] ms，未通过检验。对另一个基线 guard_bayes，Split 的平均节省量为 1.942 ms，区间为 [−0.447, +4.321] ms。
+We calculated differences before rounding. The two-sided 98.75% confidence interval for the increase in mean TTFT was **[+4.623, +9.960] ms**. The prespecified P99 noninferiority margin, `1.02 × P99(Shortest) − P99(Split)`, was +24.708 ms with an interval of [−2.913, +51.996] ms. Split did not pass this test. Against a second baseline, guard_bayes, Split saved an estimated 1.942 ms on average, with an interval of [−0.447, +4.321] ms.
 
-Shortest 优先选择在途请求少的副本，平局按请求序号交替。Split 在两侧都空闲时优先选择预计命中更多的一侧，在等长非空时比较当前计算成本与在途工作量，在不等长时沿用带负载保护的规则。**两者在多处决策上不同**，这组结果不能单独确定变慢的原因。
+**Shortest** chooses the replica with fewer outstanding requests and breaks ties by request index parity. **Split** favors the replica with more predicted cache hits when both are idle. For equal nonempty queues it considers the cost of the new request and the work already in flight. For unequal queues it uses a load guard. The policies differ in several decisions, so this comparison alone cannot identify the cause of the slowdown.
 
-### 样本与统计口径
+## Sample and statistical design
 
-1.37 共 924 轮，470,841 次计分到达，计分失败为零。各阶段用途不同。
+Experiment 1.37 covered 924 trials and 470,841 scored arrivals, with zero failures during scoring.
 
-| 阶段 | 轮数 | 用途 |
+| Phase | Trials | Purpose |
 |---|---:|---|
-| A | 288 | 六种策略的机制描述。343 对双空闲分歧中高命中方均更快，覆盖率仅 1.40% |
-| B | 360 | 固定验证。每种策略 120 轮、62,388 次计分到达 |
-| C | 276 | 两档负载的 92 个完整三策略组，仅供探索 |
+| A | 288 | Describe six policies. The higher-hit choice was faster in all 343 matched disagreements with both replicas idle. These covered only 1.40% of arrivals. |
+| B | 360 | Test fixed policies. Each policy had 120 trials and 62,388 scored arrivals. |
+| C | 276 | Explore two load levels using 92 complete groups of three policies. |
 
-B 阶段每台主机有两个副本，开环到达率为该机标定完成速率的 70%。每轮预热 30 秒、计分 90 秒，输出固定为 16 个 token。TTFT 从计划到达到收到首个输出 token。先按轮计算，再对泊松定长、泊松变长、突发变长三个场景等权汇总。两台主机各有 20 个配对块，在主机内按整块重采样 16,000 次，对四项主比较进行 Bonferroni 校正。
+In phase B, each host ran two replicas. Open-loop traffic arrived at 70% of the host's calibrated completion rate. Each trial had 30 seconds of warm-up and 90 seconds of scoring, with output fixed at 16 tokens. We measured TTFT from scheduled arrival to receipt of the first output token.
 
-[原始汇总报告](shared/evidence/reports/1.37.txt) · [逐轮输入](shared/evidence/1.37/trials.csv) · [四项主检验及其他比较](shared/evidence/1.37/contrasts.csv) · [配对块](路由分析-1.37/blocks.csv) · [事后分组](路由分析-1.37/decomposition.csv)
+We calculated metrics per trial and gave equal weight to three scenarios. Two used Poisson arrivals with fixed or variable input lengths. The third used bursty arrivals with variable lengths. Each host contributed 20 paired blocks. We resampled whole blocks within hosts 16,000 times and applied a Bonferroni correction to the four primary comparisons.
 
-## 本地复算
+[Summary report](shared/evidence/reports/1.37.txt) · [Trial data](shared/evidence/1.37/trials.csv) · [Primary and secondary comparisons](shared/evidence/1.37/contrasts.csv) · [Paired blocks](analysis-1.37/blocks.csv) · [Post hoc groups](analysis-1.37/decomposition.csv)
 
-在仓库根目录运行。只需 Python 3.10 及以上版本的标准库，发布时使用 Python 3.13.2 验证。下列命令不需要 GPU、网络、模型权重或原始请求日志。
+## Reproduce the results locally
+
+Run these commands from the repository root with Python 3.10 or later. We verified them with Python 3.13.2. They use only the standard library and run offline without a GPU, model weights or raw request logs.
 
 ```sh
 python -B -X utf8 verify_results.py
@@ -43,23 +45,25 @@ python -B -X utf8 A1-U/verify_local.py --sim-only
 python -B -X utf8 A1-LIT/overlap.py
 ```
 
-第一条命令校验[文件摘要](SHA256SUMS.txt)，从逐轮表重算四个区间，并逐块核对命中量与延迟差。它先按原报告的“对照减候选”方向打印检验，最后两行按本页表格的方向输出。
+The first command checks the [SHA-256 manifest](SHA256SUMS.txt), recomputes the four intervals from the trial data and verifies the cache and latency differences in every block. It prints the original tests as baseline minus candidate, then switches to the direction used in the table above for the last two lines.
 
 ```text
 split - shortest: +45.84 tokens, +7.325 ms
 More hits: 40/40 | Slower: 35/40
 ```
 
-第二、三条运行 22 项单元测试和离线模拟，检查选边、事件顺序、回退、配对和输出一致性。第四条从已有计数重建两种选择规则的分歧。模拟耗时不能用来比较线上性能。
+The second and third commands run 22 unit tests and offline simulations covering replica selection, event order, fallback behavior, pairing and output consistency. The fourth reconstructs disagreements between two selection rules from existing counts. Simulated timings cannot establish online performance.
 
-## 如何阅读其他材料
+## Guide to the evidence
 
-| 研究问题 | 入口 | 证据边界 |
+| Question | Where to start | Scope |
 |---|---|---|
-| 批次剩余时间如何影响选路？ | [RBR 论文草稿 V3](paper-v3.md) · [1.19 报告](进度同步-1220/119/report.txt) | 旧稿截至 1.19，主要考察双发与回放中的误选代价 |
-| 离线收益能否延续到单发？ | [1.20–1.37 报告](shared/evidence/reports/) · [1.27 修正版](shared/evidence/1.27/report.txt) | 采用各批次自身的样本和判据 |
-| 首词元事件能否补充队长信号？ | [A0](shared/evidence/A0/KLPM-A0.md) · [A1](A1/README.md) · [事件通道](M12/src/evt.py) | 历史状态上只能复核选择，未选副本的延迟不可见 |
-| 三项平局时估算工作量有何影响？ | [A1-U](A1-U/README.md) · [分歧分解](A1-LIT/README.md) | 在 Shortest 轨迹的 62,388 次决策中，A1T 会改派 1,893 次。实际全流量效果待测 |
-| 一次选择如何影响后续请求？ | [深队列诊断](M2C-1.37/M2C研究判断.md) · [回访分析](M-LIT/README.md) | 复用 1.37，轨迹可能早已分叉，不能解释为单次改派的因果效应 |
+| How does remaining batch time affect routing? | [RBR paper, draft V3](paper-v3.md) · [1.19 report](early-results/119/report.txt) | The draft ends at 1.19 and focuses on regret in dual dispatch and offline replay. |
+| Do offline gains carry over to single dispatch? | [Reports for 1.20–1.37](shared/evidence/reports/) · [Corrected 1.27 report](shared/evidence/1.27/report.txt) | Each batch has its own sample and decision criteria. |
+| Can first-token events supplement queue length? | [A0](shared/evidence/A0/KLPM-A0.md) · [A1](A1/README.md) · [Event journal](M12/src/evt.py) | Historical states let us check choices. Latency on the unchosen replica is unobserved. |
+| Does estimated work help break a three-way tie? | [A1-U](A1-U/README.md) · [Disagreement analysis](A1-LIT/README.md) | A1T would redirect 1,893 of 62,388 decisions on the Shortest trace. The effect on a live stream remains unmeasured. |
+| How does one choice affect later requests? | [Deep queues](M2C-1.37/README.md) · [Prefix revisits](M-LIT/README.md) | These analyses reuse 1.37. The traces may already have diverged, so the comparisons cannot isolate the effect of one routing change. |
 
-**发布范围（2026-12-24）**　本仓库包含研究文稿、汇总数据、算法实现和离线复核材料。原始请求归档、服务器启动包和内部协作记录未随仓库分发。[历史输入摘要](A1/evidence/historical.json)用于标识数据来源。子目录保留了研究时的验证入口，未带 `--sim-only` 的完整历史回放和部分分析脚本还依赖原始归档或内部实验包。公开数据可复算上面的主检验，不能重建每条请求的完整执行过程。
+## Release scope
+
+This snapshot, dated 24 December 2026, includes research drafts, aggregate data, algorithm implementations and offline checks. It excludes raw request archives, server launch packages and internal coordination records. [Historical input hashes](A1/evidence/historical.json) identify the original sources. Full historical replay without `--sim-only` and some analysis scripts require those archives or internal experiment packages. The public data support the primary tests above but cannot reconstruct every request's execution.

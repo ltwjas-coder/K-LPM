@@ -1,13 +1,13 @@
-﻿新采集 42,548 次双发，其中校准和风险拟合 31,428 次，独立验证 11,120 次。
-训练部分通过严格整周期筛选的双发从 3,444 增至 34,644 次，达到原先的 10.06 倍。
-同一批新请求对比两版路由模型。误选代价为选中的副本比更快副本多等的首 token 时间，越低越好。
-持续流量 · 有效  519 周期，7785 次有历史的双发  误选代价 20.387 → 20.150 ms，降低 +0.238 ms。
-风险概率的 Brier 分数 0.15140 → 0.15060，越低越好。选路变化占比 2.21%。
-主比较的 95% 区间 [-0.068, +0.546] ms，正值表示扩样后更好。区间包含零，未能确认有改善。
-持续流量 · 严格  516 周期，7740 次有历史的双发  误选代价 20.412 → 20.172 ms，降低 +0.239 ms。
-独立对照 · 有效  172 周期，2580 次有历史的双发  误选代价 48.911 → 50.412 ms，降低 -1.501 ms。
-独立对照 · 严格  172 周期，2580 次有历史的双发  误选代价 48.911 → 50.412 ms，降低 -1.501 ms。
+Of 42,548 new dual dispatches, 31,428 supported calibration and risk fitting and 11,120 independent validation.
+Strict complete-cycle training examples increased from 3,444 to 34,644, a factor of 10.06.
+Compare both models on identical new requests. Regret is excess first-token wait relative to the faster replica.
+Persistent traffic, valid, 519 cycles, 7785 dual dispatches with history. Regret 20.387 → 20.150 ms, reduction +0.238 ms.
+Risk Brier score 0.15140 → 0.15060, lower is better. Changed decisions 2.21%.
+Primary 95% interval [-0.068, +0.546] ms. Positive favors expansion. The interval includes zero, so improvement remains uncertain.
+Persistent traffic, strict, 516 cycles, 7740 dispatch pairs with history. Regret 20.412 → 20.172 ms, reduction +0.239 ms.
+Independent control, valid, 172 cycles, 2580 pairs with history. Regret 48.911 → 50.412 ms, reduction -1.501 ms.
+Independent control, strict, 172 cycles, 2580 pairs with history. Regret 48.911 → 50.412 ms, reduction -1.501 ms.
 
-持续流量下的有效周期是主比较。按机器和配置四层等权，每层按完整周期配对重采样 4,000 次。首条不进入主比较。
-区间以两版已拟合模型为条件。训练数据采集时间也发生变化，无法单独归因于样本量。严格筛选和独立流量仅作补充。
-这里测量受控双发下的单次路由代价，不能据此推出线上吞吐量或 P99 收益。
+The primary comparison uses valid persistent cycles with equal weight for four host/configuration strata and 4,000 paired whole-cycle draws within each. Omit the first record.
+Intervals condition on the fitted models. Collection time also changed, preventing attribution to training size alone. Strict filters and independent traffic are supplementary.
+Controlled dual-dispatch costs cannot establish online throughput or P99 gains.

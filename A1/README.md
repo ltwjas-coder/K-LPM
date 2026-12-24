@@ -1,64 +1,62 @@
-# A1 进度约束路由 ｜ 本地开发与离线验证
+# A1 routing with a progress constraint
 
-2026-12-24　K-LPM 算法线
+24 December 2026 · Offline development study
 
-**建议保留 S、H、U 三个同期对照。** 1.37B 的 Shortest 轨迹上，A1 与 U 有 2,686 次选边不同，其中 1,893 次（70.48%）两侧的预计命中和 P 都相同。此时 A1 保留奇偶轮换，U 还会比较待处理的 token 量。仅与 H 比较会遗漏这种差别。尚无 A1 自身的真实 TTFT、尾延迟或吞吐结果。
+A1 and U disagree on 2,686 decisions on the Shortest trace in 1.37B. In 1,893 of them (70.48%), the predicted hit length and the count of requests awaiting their first token match across replicas. A1 keeps the alternating choice in these states. U also compares pending token volume. A comparison against H alone would miss this difference. Keep S, H and U as concurrent controls. No live A1 latency or throughput measurements are available.
 
-## 复跑
+## Run the checks
 
-Python 3.10 及以上，标准库。本地验证环境为 Python 3.13.2。完整复核在共享项目根目录执行。验证程序拦截套接字和子进程，默认只读并逐字节比较留存结果。
+Use Python 3.10 or later from the repository root. The checks use the standard library and were tested on 3.13.2. The verifier blocks sockets and subprocesses and compares outputs byte for byte by default.
 
-```powershell
-python -B -X utf8 A1/verify.py
-```
-
-完整复核依赖项目的 M1、M12、A0-M1、shared，以及 D 盘两份已登记的 1.37 原始归档。可用 `--base` 指定这两份归档所在的本地目录。使用 `--save-new 新目录` 另存，已有目录会被拒绝。单独使用离线压缩包时，解压至空目录，保留 A1、M1、M12 的相对路径，在解压根目录执行下列命令。压缩包仅附模拟所需的原版依赖和汇总证据，不带原始请求或服务器启动器。
-
-```powershell
+```sh
 python -B -X utf8 A1/verify.py --sim-only
 python -B -X utf8 A1/test_a1.py
 ```
 
-## 同期策略
+The full command, `python -B -X utf8 A1/verify.py`, additionally needs the original M1, M12 and A0 archives and both registered 1.37 input archives. These are outside the public distribution. Use `--base DIR` to locate the input archives and `--save-new DIR` to write a new directory. Keep A1, M1 and M12 in their original relative positions.
 
-以 n 表示已派发且未登记完成的请求数，P 是其中尚未发布首词元的数量。两侧 n 不同时，全部策略选择较短侧。n 相等时，b 为全局到达序号模 2，c 为对侧。h 是当前请求的预计命中 token 数。各臂在各自形成的状态上计算全部候选，只登记实际选侧。
+## Policies
 
-| 策略 | 等长时的选择 | 核对重点 |
+Let n count dispatched requests whose completion the router has yet to record. P counts those with no published first token. All arms choose the shorter queue when n differs. On a tie, let b be the global arrival index modulo 2, c the opposite replica and h the predicted hit length. Each arm evaluates every candidate on its own evolving state and commits only its actual choice.
+
+| Arm | Rule for equal n | Implementation detail |
 |---|---|---|
-| S | 选 b | Shortest，包含双空闲 |
-| H | 非空选当前预计预填充成本较低侧，双空闲选命中更多侧，同分选 b | 直接用 M1 冻结成本曲线。已核对本批等价于命中优先 |
-| U | 最小化当前预计未命中量加上该侧未发布首词元的在途请求各自在派发时预计的未命中量。同分选 b | 首词元发布后立即移除对应项。双空闲自然选命中更多侧。现有客户端未接入引擎每步负载反馈，不标为 LMETRIC |
-| A1 | 仅当 h(c) ≥ h(b)、P(c) ≤ P(b)，且至少一项严格更好时选 c | 两项冲突保留 b。双空闲命中优先 |
-| short_split | 非空选当前成本加全部在途派发成本之和除以 8 后总分较低侧，双空闲命中优先，同分选 b | 与冻结 HW 对齐，W 不扣已见首词元的工作量。待 1.38 按原门槛验收通过后才加入 |
+| S | Choose b | Shortest, even when both replicas are idle |
+| H | Minimize the current prefill cost, maximize hits when idle, break ties with b | Uses the fixed M1 cost curve. Equivalent to hit priority on these data |
+| U | Minimize current predicted misses plus the dispatch-time missed tokens of requests still awaiting first-token publication. Break ties with b | Remove a term at publication. When idle, maximize hits. This client proxy has no engine feedback per step and should be distinguished from LMETRIC |
+| A1 | Choose c only if h(c) ≥ h(b), P(c) ≤ P(b) and at least one inequality is strict | Keep b on conflict. Favor hits when both replicas are idle |
+| short_split | Add the current cost to the sum of all in-flight dispatch costs divided by 8. Minimize this score, favor hits when idle and break ties with b | Matches HW. W retains work after first token. Include only if 1.38 passes its original criteria |
 
-[路由与回调](a1.py) 复用 M12 的 `evt.Journal`、`m2online.State.consume` 和 M1 的 `router.Online`。每轮创建独立 Trial。单一到达线程调用 arrive，在同一把锁内取截止时间、事件前缀长度、消费已发布事件并登记选择。并发发送端通过 deliver 注入服从 run.send 返回约定的函数。首词元回调只降低 P，完成事件移除在途记录，仅成功时更新目录。发完并等待发送线程退出后调用 close，检查尾部和未清请求。没有进度通道、重复回调、成功却缺失首词元或事件投影异常时，本轮后续选择按 Journal.live 的实际在途数回退 S，保留错误和回退次数。已知失败且未见首词元可正常清理。日志损坏、尾部缺失或通道故障不得进入干净配对，须保留整轮诊断。
+[Routing and callbacks](a1.py) use `evt.Journal` and `m2online.State.consume` from M12 and `router.Online` from M1. Each trial starts with a new `Trial`. One arrival thread calls `arrive`. Under a single lock it records the cutoff and event prefix length, consumes published events and registers the choice. Concurrent senders use `deliver` with the `run.send` return convention. A first-token callback decrements P. Completion removes the request and updates the directory only on success. After all senders exit, `close` checks trailing events and outstanding work.
 
-旧 traffic.prefix 限制编号至 1791。A1 复用其前缀生成，只在本地副本中替换首 token，按 80000 + 16 × 编号 + 家族 编码，保守限制小于 128000。已检验旧范围逐字节一致、跨编号隔离、16 个家族的预热长度和版本更新。测试边界值不占用编号。实际接入时需核对词表、分配范围与服务端校验。
+Missing progress feedback, duplicate callbacks, a successful response without a first token or a projection error switch subsequent decisions in that trial to S using actual `Journal.live` counts. Record errors and fallbacks. A known failure before the first token can be cleaned up normally. Retain diagnostic trials with corrupt logs, missing tails or channel faults separately from clean pairs.
 
-## 验证结果
+The old `traffic.prefix` accepts namespace IDs up to 1791. A1 replaces only the first token of a local copy with `80000 + 16 × namespace + family`, below 128000. Checks cover byte equality over the original range, isolation across namespaces, warm-up lengths and version changes for all 16 families. Boundary tests reserve no IDs. Check vocabulary, assigned ranges and server validation before deployment.
 
-[测试记录](evidence/simulation.json) · [独立回放](audit.py) · [模拟配对](paired.py) · [测试源码](test_a1.py)
+## Validation
 
-11 项测试涵盖 2,400 组组合输入、冲突和同分、延迟发布、接收与发布逆序、同一决策间隙内首词元和完成、并发、重复、缺失、首词元前后失败、超时、丢弃、重置、内存流式应答、配对及日志篡改。离线回放从事件和成功完成的前缀独立重建状态，不读未来响应选边。
+[Test record](evidence/simulation.json) · [Independent replay](audit.py) · [Paired simulation](paired.py) · [Tests](test_a1.py)
 
-| 纯模拟 | 轮数 | 主机 × 重复 × 场景配对组 | 含预热到达 | 计分到达 | EVT 事件 |
+Eleven tests cover 2,400 input combinations, conflicts and ties, delayed or reordered publication, first token and completion between decisions, concurrent, duplicate and missing events, failures before and after the first token, timeouts, drops, resets, in-memory streaming, pairing and log tampering. Replay independently reconstructs state from events and successfully completed prefixes without using future responses.
+
+| Simulation | Trials | Host × repeat × scenario groups | Arrivals including warm-up | Scored | EVT events |
 |---|---:|---:|---:|---:|---:|
-| 四臂 | 96 | 24 | 67,416 | 49,868 | 134,832 |
-| 五臂分支 | 300 | 60 | 208,810 | 156,230 | 417,620 |
+| Four arms | 96 | 24 | 67,416 | 49,868 | 134,832 |
+| Five arms | 300 | 60 | 208,810 | 156,230 | 417,620 |
 
-两套正常模拟均无失败或回退。错误注入另测，全部失败时均值和 P99 缺失，SLO 为 0，截断均值为 2,000 ms。模拟时钟人为指定，不用于比较性能。四臂采用四个重复的 Williams 顺序，五臂采用十个重复的正反序。两套均核对同机同重复同场景的到达表、完整策略集合、相邻顺序、位置平衡和编号隔离。模板大小不决定后续样本量。
+Both normal simulations had zero failures and fallbacks. Separate fault injection gave missing mean and P99, zero SLO attainment and a 2,000 ms capped mean when all requests failed. Artificial clocks preclude performance comparisons. The four-arm design uses a four-repeat Williams sequence. Five arms use ten forward and reverse repeats. Checks cover identical arrivals within groups, full arm sets, adjacent order, position balance and isolated IDs. Fixture sizes do not set future sample sizes.
 
-### 1.37B 同源回放
+## Replay of 1.37B
 
-[复算脚本](replay137.py) · [输入散列与计数](evidence/historical.json) · [分组明细](evidence/shadow137.csv) · [汇总](evidence/summary137.csv) · [文件 SHA-256](SHA256.txt)
+[Script](replay137.py) · [Inputs and counts](evidence/historical.json) · [Groups](evidence/shadow137.csv) · [Summary](evidence/summary137.csv) · [SHA-256](SHA256.txt)
 
-双机各 180 轮，沿用原种子、原前缀、70% 到达率和三场景。每种原策略 120 轮，各有 62,388 个计分状态，预热和计分均无失败，未排除轮次。原始记录仅在完成时提供首词元时间。本次对每种轨迹按 first + 假设延迟严格早于 cut 近似可见，保持原完成反馈。额外延迟 0、10、50 ms 分别报告，恰等于截点的事件均为 0。没有新增独立样本。
+Both hosts retain their 180 trials, original seeds and prefixes, 70% arrival rate and three scenarios. Each original policy has 120 trials and 62,388 scored states. No warm-up or scoring failures or exclusions occurred. The original logs expose first-token time at completion. We approximate visibility by `first + assumed delay < cut` while retaining original completion feedback. We report 0, 10 and 50 ms separately. No event landed exactly on a cutoff. This adds no independent observations.
 
-- A0 参照的 1,080 组 × 21 项一致。新选择器另核对每组 13 项，U 在 Shortest 零延迟轨迹与旧脚本逐机一致。Shortest 零延迟另将全部 83,469 次到达（含预热）和 166,938 个模拟发布事件经过真实 EVT 接口，逐次核对队列、命中、进度、U 分数及全部候选。历史回注没有测得真实发布开销。
-- 在 Shortest 零延迟轨迹，A1 相对 S 改派 4,652 次，其中双空闲 1,449、非空命中增加且 P 不增 1,715、同命中按进度改派 1,488。相对 H 的 2,765 次分歧中，1,277 次否决高命中但 P 较大的选边，另 1,488 次按进度改派。
-- U 在上述 2,765 个分歧中与 A1 同侧 2,753 次。扩大到所有 62,388 个状态，A1 与 U 仍有 2,686 次分歧（4.31%），均发生在 18,309 次非空等长中。各一条在途占 876 次，各至少两条占 1,810 次。按 U 选择侧相对 A1 选择侧的 P 比较，较大 23 次、较小 315 次、相同 2,348 次。P 相同且命中也相同的 1,893 次包含在这 2,348 次内。
+- All 21 A0 counts matched in 1,080 groups. We checked 13 additional fields per group. U matched the previous script on each host under Shortest at zero delay. Feeding all 83,469 arrivals including warm-up and 166,938 proxy publications through EVT verified queues, hits, progress, U scores and candidate choices at each step. Replay cannot measure actual publication overhead.
+- At zero delay on Shortest, A1 changed 4,652 S choices. Both replicas were idle in 1,449 cases. Another 1,715 improved hits on busy replicas without increasing P, and 1,488 improved progress at equal hits. Of 2,765 disagreements with H, A1 vetoed a higher-hit choice with higher P 1,277 times and switched on progress 1,488 times.
+- U agreed with A1 in 2,753 of those 2,765 cases. Across all 62,388 decisions they disagreed 2,686 times (4.31%), all within 18,309 nonempty ties. Each replica had one request in 876 cases and at least two in 1,810. Relative to A1, U chose higher P in 23 cases, lower P in 315 and equal P in 2,348, including 1,893 with equal hits.
 
-| 原轨迹 | 额外延迟 ms | A1 与 U 分歧 | A1 相对自身 0 ms 改变 | U 相对自身 0 ms 改变 |
+| Trace | Delay in ms | A1 vs U | A1 changes from 0 ms | U changes from 0 ms |
 |---|---:|---:|---:|---:|
 | Shortest | 0 | 2,686 | 0 | 0 |
 | Shortest | 10 | 2,778 | 295 | 393 |
@@ -70,10 +68,10 @@ python -B -X utf8 A1/test_a1.py
 | guard_bayes | 10 | 2,650 | 328 | 416 |
 | guard_bayes | 50 | 2,886 | 1,651 | 1,961 |
 
-在这些固定状态下，增加可见延迟时 U 的选边变化次数均高于 A1。这只支持后续分层记录事件滞后和分歧。历史单发缺少未选侧 TTFT，无法据此推断新轨迹上的胜率或收益。
+Added delay changes more U choices than A1 choices in every fixed trace. This motivates measuring publication lag. Single-dispatch logs lack the other replica's TTFT, so these counts cannot estimate wins or savings on a new trajectory.
 
-## 下一步与验收边界
+## Before live evaluation
 
-1. 查 1.38 正式验收再决定第五臂。确认 M12 每机进度、已有结果与资源登记。A1 不并入冻结任务。需另核真实 LMETRIC 的版本、反馈语义和时序、同分规则。
-2. 新采样前另定独立开发种子与前缀、重复数、性能判据和停止规则。保留独立 A3 留出。此包只做本地验证，不执行调度或提交。
-3. 未来各臂统一事件通道，按计划到达计时。按轮在计分成功请求中计算均值和最近秩 P99，失败保留在 2 秒 SLO 分母，吞吐按计分窗口内完成数。主差为同期各对照减 A1 的平均 TTFT，主机内按重复配对，三场景等权。报告缺失块、失败、回退、事件滞后、决策开销和各臂自身轨迹上的分歧深度。真实测量和推断区间均待独立采样。
+Check 1.38 and M12 separately by host. Verify the actual LMETRIC version, feedback semantics, timing and tie order. Set development seeds, namespace ranges, repetitions, criteria and stopping rules before collecting data. Reserve A3 for independent validation.
+
+Give all arms the same event channel. Measure TTFT from scheduled arrival, compute mean and nearest-rank P99 per trial over successes, include failures in the 2 s SLO denominator and count completions inside the measurement window for throughput. Pair control minus A1 by host and repeat, weighting scenarios equally. Report missing blocks, failures, fallback, publication lag, decision overhead and disagreement depth on each policy's trajectory.

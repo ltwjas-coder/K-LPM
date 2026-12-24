@@ -1,47 +1,47 @@
-﻿实验 1.29  |  启动权重与快速升权
-双机记录与预先固定的请求序列一致。
-共 12,288 次双发，128 个序列。有效 123 个，严格有效 118 个。
-主比较含 11,808 次双发，每层至少保留 14/16 个完整序列。
-主比较为基线减两项合用的平均误选代价。正数表示两项合用更好。
-原自适应减两项合用 +0.645 ms，98.3333% 区间 [+0.233, +1.073] ms。
-固定半权重减两项合用 +0.325 ms，98.3333% 区间 [-0.721, +1.347] ms。
-全历史减两项合用 +3.227 ms，98.3333% 区间 [+1.911, +4.535] ms。
-未能确认两项合用同时优于三个基线。
+Experiment 1.29 | Initial weight and faster increases
+Both hosts matched the predefined sequences.
+12,288 dual dispatches, 128 sequences, 123 valid and 118 strict.
+The primary analysis includes 11,808 dual dispatches, at least 14/16 complete sequences per stratum.
+Positive baseline minus combined mean regret favors combining both changes.
+Original adaptive minus combined +0.645 ms, 98.3333% interval [+0.233, +1.073] ms.
+Half minus combined +0.325 ms, 98.3333% interval [-0.721, +1.347] ms.
+Full history minus combined +3.227 ms, 98.3333% interval [+1.911, +4.535] ms.
+Superiority over all three baselines was unconfirmed.
 
-规则　平均误选代价 / 离线平均首 token 时间（ms）
-平均修正  37.759 / 1051.878
-全历史  34.686 / 1048.805
-原自适应  32.105 / 1046.223
-固定半权重  31.784 / 1045.902
-仅改启动  31.826 / 1045.944
-仅加快升权  31.738 / 1045.856
-两项合用  31.459 / 1045.578
+Rule  Mean regret / mean offline TTFT (ms)
+Mean correction  37.759 / 1051.878
+Full history  34.686 / 1048.805
+Original adaptive  32.105 / 1046.223
+Half  31.784 / 1045.902
+Start only  31.826 / 1045.944
+Faster increase only  31.738 / 1045.856
+Combined  31.459 / 1045.578
 
-补充比较　原自适应 / 固定半权重 / 全历史 / 两项合用的平均误选代价（ms）
-两种起始 · 严格  118 个序列  32.081 / 31.767 / 34.545 / 31.409
-85% 起始 · 有效  59 个序列  30.556 / 29.160 / 29.853 / 29.464
-85% 起始 · 严格  57 个序列  30.613 / 29.299 / 30.052 / 29.583
-50% 起始 · 有效  64 个序列  33.653 / 34.408 / 39.520 / 33.455
-50% 起始 · 严格  61 个序列  33.549 / 34.235 / 39.038 / 33.235
+Supplementary mean regret in ms, original adaptive / half / full history / combined
+Both starts · strict  118 sequences  32.081 / 31.767 / 34.545 / 31.409
+85% start · valid  59 sequences  30.556 / 29.160 / 29.853 / 29.464
+85% start · strict  57 sequences  30.613 / 29.299 / 30.052 / 29.583
+50% start · valid  64 sequences  33.653 / 34.408 / 39.520 / 33.455
+50% start · strict  61 sequences  33.549 / 34.235 / 39.038 / 33.235
 
-分段诊断　比较快速升权的额外代价。两项合用减仅改启动，正数表示加快升权后更差。
-启动  仅改启动 30.715 ms，两项合用 30.709 ms，额外代价 -0.006 ms。
-转随机  仅改启动 38.584 ms，两项合用 38.880 ms，额外代价 +0.295 ms。
-转持续  仅改启动 26.510 ms，两项合用 25.118 ms，额外代价 -1.392 ms。
-全部随机阶段  仅改启动 38.460 ms，两项合用 38.684 ms，额外代价 +0.224 ms。
+By phase, combined minus start only. Positive indicates a cost from faster increases.
+Start  Start only 30.715 ms, Combined 30.709 ms, extra regret -0.006 ms.
+To random  Start only 38.584 ms, Combined 38.880 ms, extra regret +0.295 ms.
+To persistent  Start only 26.510 ms, Combined 25.118 ms, extra regret -1.392 ms.
+All random phases  Start only 38.460 ms, Combined 38.684 ms, extra regret +0.224 ms.
 
-确认时点为切换后连续三次满足阈值的第三次。统一只观察前 24 次。
-转随机 ≤ 0.25  原自适应  确认 121/123，未确认 2。已确认序列中位数为第 10 次。
-转随机 ≤ 0.25  两项合用  确认 121/123，未确认 2。已确认序列中位数为第 10 次。
-转持续 ≥ 0.75  原自适应  确认 70/123，未确认 53。已确认序列中位数为第 17 次。
-转持续 ≥ 0.75  两项合用  确认 70/123，未确认 53。已确认序列中位数为第 17 次。
+Confirm at the third consecutive qualifying observation after switching. Examine only the first 24.
+To random ≤ 0.25  Original adaptive  confirmed 121/123, unconfirmed 2. Median confirmation at 10.
+To random ≤ 0.25  Combined  confirmed 121/123, unconfirmed 2. Median confirmation at 10.
+To persistent ≥ 0.75  Original adaptive  confirmed 70/123, unconfirmed 53. Median confirmation at 17.
+To persistent ≥ 0.75  Combined  confirmed 70/123, unconfirmed 53. Median confirmation at 17.
 
-辅助诊断　转持续后，权重连续三次不低于 0.50，在前 24 次内确认。
-快速升权把权重下限提高到 0.50，因而不会改变达到原 0.75 阈值的时点。
-原自适应  确认 104/123（84.6%），未确认 19。已确认序列中位数为第 16 次。
-两项合用  确认 116/123（94.3%），未确认 7。已确认序列中位数为第 8 次。
+Additional diagnostic after switching to persistent traffic, three consecutive weights of at least 0.50 within 24 observations.
+Raising the floor to 0.50 leaves the original 0.75 crossing time unchanged.
+Original adaptive  confirmed 104/123 (84.6%), unconfirmed 19. Median confirmation at 16.
+Combined  confirmed 116/123 (94.3%), unconfirmed 7. Median confirmation at 8.
 
-按主机、批次上限和起始类型分八层，层内每条序列等权，再对各层等权平均。包含冷启动，任一记录无效则排除整条序列。
-主比较要求每层至少 12/16 个有效序列，按完整序列在层内配对重采样 12,000 次，三项比较采用 Bonferroni 校正。
-分阶段、单项改动、严格筛选和权重恢复仅作描述。确认时点反映权重变化。真实代价请查看分段误选代价。
-误选代价为相对同次更快副本多等的首 token 时间。受控双发的离线回放不能推断线上吞吐量或 P99。
+Weight sequences equally within eight host, batch-cap and start-type strata, then weight strata equally. Include cold starts and exclude entire sequences with any invalid record.
+Require at least 12/16 valid sequences per stratum, 12,000 paired whole-sequence resamples within strata and Bonferroni adjustment for three comparisons.
+Phases, individual changes, strict filters and recovery are descriptive. Use phase regret to assess costs, as confirmation time tracks weights.
+Regret is additional first-token wait over the faster replica. Controlled replay cannot establish online throughput or P99.

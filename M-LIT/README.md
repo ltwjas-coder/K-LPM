@@ -1,97 +1,97 @@
-# 一次多命中 1,024 个 token，后面的请求会怎样？
+# What happens after one request reuses 1,024 more tokens?
 
-2026-12-24 · 机制线调研与旧数据复核 · [后续实验执行设计](M3先导与决策树.md) · [共享路线](../EXPERIMENT_PLAN.md)
+24 December 2026 · Historical analysis · [Pilot design](m3-pilot.md) · [Research plan](../EXPERIMENT_PLAN.md)
 
-**建议保留 1.38 和 M12，下一笔机制实验预算先用于隔离一次选边。** 在 1.37B，两条策略都双空闲且预计命中方向相同、实际选边相反、后续窗口完整的 779 对请求中，Split 有 778 次更快，平均快 33.73 ms。但在前后窗口都完整的 739 对中，Split 在起点前 32 条就已经累计慢了 191.84 ms。直接拿后续 32 条的差值解释这一次选边，会把两条轨迹原有的差异算进去。
+In 1.37B, 779 matched arrivals found both replicas idle under both policies, agreed on the better predicted hit, went to opposite replicas and had a complete follow-up window. Split was faster in 778 cases, by 33.73 ms on average. Yet in the 739 pairs with full windows on both sides, Split had **already accumulated 191.84 ms more waiting** over the preceding 32 arrivals. The next 32 cannot isolate the effect of this decision.
 
-有一个更具体的假设值得测。**当前少命中的一侧，可能被这次请求预热，给后续请求多留一份可用的长前缀。** 47 对样本中，两条轨迹的首次同版本回访都去了原先低命中侧，当前与回访两条合计的命中优势正好归零。另有 213 个完整窗口里没有同版本回访。这两组适合启发正、负对照，不能据此直接比较因果效应。
+One hypothesis is that choosing the lower-hit replica warms a second copy of the long prefix. In 47 pairs, the first same-version return went to the originally lower-hit replica on both traces. The initial hit advantage disappeared over the two requests combined. Another 213 complete windows had no such return. These observations suggest controls for a future experiment.
 
-## 1　调研改变了哪些决策
+## Evidence informing the design
 
-检索与核对截至 2026-12-24。优先读原文中的反例、控制组和测量限制。下列 arXiv 工作按预印本看待，实验硬件、模型与服务栈均有差异。只借用可检验的机制，未移植其效应量或阈值。算法对照见 [A1-LIT](../A1-LIT/README.md)。
+Review date 24 December 2026. Treat arXiv work as preprints. The serving stacks, hardware and models differ. We use the proposed mechanisms without borrowing thresholds or effect sizes. See the [algorithm review](../A1-LIT/README.md).
 
-| 研究证据 | 对本项目的具体改变 |
+| Evidence | Design implication |
 |---|---|
-| [ServiceDebt，2026-12，在线压力测试](https://arxiv.org/html/2612.15521v1) 在相近剩余 token 压力下改变在途请求组成，探针 TTFT 变化明显。8 请求/秒时，独立使用其估计器的离线误差更低，在线却因局部性损失落后于 Token Pressure。放入另一套调度框架后结果又有变化。 | M2C 判断一次进度选择，A1-U 判断持续策略。两者不给对方代做结论。若还缺解释，才控制总量、改变请求组成，开启 M2-BATCH。 |
-| [CacheRoute，2026-08](https://arxiv.org/abs/2608.19677) 同时报告亲和路由增加容量的成功案例和两组 32B 反例。在后者中，能挽回的 KV 工作不足以补偿负载偏斜。 | 保留 1.38 的选短因素，M1 另报命中、覆盖和净差。固定到达率下平均 TTFT 改善不能直接写成容量提升。 |
-| [A Year in LLM Serving，v2 §7.1.2](https://arxiv.org/html/2608.13573v2) 讨论路由改变多实例间的前缀重复存储及其容量代价。[CoRE/APP，2026-12](https://arxiv.org/html/2612.16206v1) 把上下文改写和按插入请求数计算的回访距离纳入缓存管理。 | 两个本地副本下，重复存储也可能使另一侧的下一次访问更便宜。分清同家族和同版本，测回访去哪侧、实际命中和时延。没有服务端驻留日志时不宣称发生了逐出。 |
-| [PressureCache，2026-12](https://arxiv.org/abs/2612.13943) 在等价策略重跑中也观察到尾延迟波动，检测到资源压力、修改选边和改善延迟是三个不同结果。[Bojinov 等的时序随机实验研究](https://arxiv.org/abs/2009.00148) 说明前序处理残留会影响设计与推断。 | 加同侧重复 A/A、顺序随机化、物理侧互换和独立重置。用整块估方差。这里采用隔离片段，无需假设第 32 条以后影响必然消失。 |
-| [LMetric，OSDI 2026](https://www.usenix.org/conference/osdi26/presentation/zhang-dingyan) 联合使用预填充 token 与当前批大小。[Dynamo v1.8.0 官方说明](https://docs.nvidia.com/dynamo/v1.8.0/knowledge-base/modular-components/router/routing-concepts) 区分首输出时移除预填充负载和按预计时长连续折减两种记账。 | 客户端在途数 n、未见首词元数 P、预计未命中量 U、引擎批大小分别记录。M2C 先核对事件滞后，在没有引擎批次时不能声称量到真实剩余工作。 |
-| [FreeInference 公开数据说明](https://huggingface.co/datasets/harvardMadsys/freeinference_agentic_trace) 有会话、请求时刻、输入改写和链式 16-token 块编号，不发布原文。 | M4 先检验回访距离、同会话内前缀连续度与改写频率。合成 token 重建的轨迹只能检验结构外推，不能照搬网关延迟。 |
+| [ServiceDebt, December 2026](https://arxiv.org/html/2612.15521v1) varied composition at similar remaining token pressure. At 8 requests/s a more accurate offline estimator lost locality and trailed Token Pressure online. Results changed under another scheduler. | Separate M2C single decisions from A1-U sustained policies. M2-BATCH could vary composition at fixed work. |
+| [CacheRoute, August 2026](https://arxiv.org/abs/2608.19677) reports capacity gains from affinity and two 32B counterexamples where recoverable KV work failed to offset skew. | Keep the shorter-queue factor in 1.38. Report hits, coverage and net change in M1. Fixed-rate mean TTFT cannot establish capacity. |
+| [A Year in LLM Serving, v2 §7.1.2](https://arxiv.org/html/2608.13573v2) discusses duplicate prefixes and capacity. [CoRE/APP, December 2026](https://arxiv.org/html/2612.16206v1) models rewrites and intervening requests. | Duplication could lower future cost at a second replica. Track family and version separately, including return side, hits and latency. Eviction requires residency evidence. |
+| [PressureCache, December 2026](https://arxiv.org/abs/2612.13943) reports tail variation under equivalent policies. Pressure detection, rerouting and latency improvement are distinct. [Bojinov et al.](https://arxiv.org/abs/2009.00148) discuss carryover. | Add same-side A/A repeats, random order, physical swaps, independent resets and block variance. Isolated segments avoid assuming effects end at request 32. |
+| [LMetric, OSDI 2026](https://www.usenix.org/conference/osdi26/presentation/zhang-dingyan) combines prefill tokens and batch size. [Dynamo v1.8.0](https://docs.nvidia.com/dynamo/v1.8.0/knowledge-base/modular-components/router/routing-concepts) distinguishes first-output removal from continuous discounting. | Record n, P, estimated misses U and engine batch size separately. Check publication lag in M2C. Client records cannot establish remaining GPU work. |
+| [FreeInference](https://huggingface.co/datasets/harvardMadsys/freeinference_agentic_trace) describes sessions, timing, rewrites and chained 16-token block IDs without raw text. | Audit return distances, prefix continuity and rewrites in M4. Synthetic reconstruction tests structure only. Gateway latency is not transferable. |
 
-## 2　用 1.37B 查清“当前赢”与“后续输”之间缺了哪一步
+## Separating three questions
 
-论文中把“准确”拆成三层。命中预测准确性比较预测和**已选侧**实际命中，未选侧在单发中未知。局部选边质量要比较同一起点派向不同副本的目标 TTFT，用受控配对或随机分派估计。全局性能用持续运行策略的全流量均值、尾部、失败、吞吐和 SLO。命中增加本身不能证明预测误差下降或选到了更快的一侧。
+Prediction accuracy compares predicted and actual hits on the selected side. Local decision quality compares target TTFT across alternative destinations from a shared start through controlled pairs or randomization. System performance measures sustained mean, tail, failures, throughput and SLO attainment. More hits alone establish neither lower prediction error nor faster choices.
 
-已有[全量配对结果](../路由分析-1.37/局部缓存收益与全局推理性能.md)按主机和重复构成 40 块，三场景等权。Split 比 Shortest 每请求实际多命中 45.84 token，平均 TTFT 慢 7.325 ms，98.75% 区间为 [4.623, 9.960] ms。两轮实际命中相同的 49,911 对贡献了其中 6.782 ms。这是按结果分组的算术分解，尚不能指认排队或缓存变化。
+The [full paired analysis](../analysis-1.37/README.md) uses 40 host-repeat blocks with equal scenario weights. Split gained 45.84 cached tokens per request and added 7.325 ms to mean TTFT, with a 98.75% interval of [4.623, 9.960] ms. The 49,911 equal-hit pairs contributed 6.782 ms arithmetically. This does not identify a queue or cache mechanism.
 
-本次只复用 1.37B 的 Shortest 和 Split。每策略 2 机 × 20 重复 × 3 场景，共 120 轮、62,388 条计分到达，均成功。原负载为标定值的 70%，输出 16。保留预热用于重建反馈、在途和命中目录。按计划到达时刻取 [30,120) 秒，用首词元接收时间减计划到达时间计算 TTFT。下表按历史起点等权，窗口可能重叠，与全量配对块统计的权重不同。
+Here we reuse only Shortest and Split in 1.37B. Each policy contributes 2 hosts × 20 repeats × 3 scenarios, 120 trials and 62,388 successful scoring arrivals. Load was 70% of calibrated capacity with 16 output tokens. Retain warm-up to reconstruct feedback, in-flight counts and the directory. Score scheduled arrivals in [30, 120) seconds. TTFT is first-token receipt minus scheduled arrival. Weight starts equally here. Windows can overlap and weights differ from the full block analysis.
 
-### 起点的覆盖率和回访机会
+### Coverage and return opportunities
 
-在各自轨迹中，找两侧在途数都为零、预计命中分别为 3,072 和 2,048、全局序号奇偶选低侧的请求。记原高侧为 H₀，原低侧为 L₀，之后的标签固定。Shortest 选 L₀，Split 选 H₀。两个策略分别找起点，只有下一节才按同一请求取交集。
+Find arrivals with both replicas idle, predicted hits of 3,072 on H₀ and 2,048 on L₀ and parity pointing to L₀. Keep labels fixed afterward. Shortest chooses L₀, Split H₀. Identify starts separately on each trajectory before matching.
 
-| 统计 | Shortest | Split |
+| Observation | Shortest | Split |
 |---|---:|---:|
-| 所有双空闲请求 | 7,990 | 7,729 |
-| 双空闲且预计命中不等 | 2,741 | 3,548 |
-| 符合上述起点条件 | 1,449 | 1,795 |
-| 后续 32 条完整 / 尾部不足 | 1,368 / 81 | 1,701 / 94 |
-| 完整窗口内同家族至少回访一次 | 1,164 | 1,463 |
-| 其中有同版本回访 | 973 | 1,186 |
-| 仅同家族，版本已变 | 191 | 277 |
-| 没有同家族回访 | 204 | 238 |
-| 下一次决策早于起点完成登记 | 1,059 | 1,244 |
-| 无同版本回访且下一次决策早于完成登记 | 305 | 363 |
+| Both idle | 7,990 | 7,729 |
+| Idle with unequal predicted hits | 2,741 | 3,548 |
+| Eligible starts | 1,449 | 1,795 |
+| Complete next 32 / short window | 1,368 / 81 | 1,701 / 94 |
+| Family returns in complete window | 1,164 | 1,463 |
+| Same version returns | 973 | 1,186 |
+| Family only, version changed | 191 | 277 |
+| No family return | 204 | 238 |
+| Next decision precedes recorded completion | 1,059 | 1,244 |
+| No exact return and next decision before completion | 305 | 363 |
 
-- **覆盖有限。** Shortest 起点占 2.32%。在 Split 自己的状态上，相对当时的选短加奇偶规则共有 10,185 次改派，其中双空闲 1,795、非空等长 6,857、不等长 1,533。双空闲仅占 17.62%。三类都用本条轨迹的状态算，不能当作历史两轮实际选边差的分解。
-- **同家族会高估可复用性。** 每 64 次到达后 1,024 token 变化。Shortest 完整窗口中，同家族回访率 85.09%，同版本仅 71.13%。起点在版本前半段是 579/677，后半段是 394/691。把片段起点重编号为 0 会消除窗口内的版本切换。按每轮首次起点统计为 75/120，同轮从前向后取互不重叠的 33 条片段为 568/811，抽样方式也影响覆盖。
-- **保留 32 条作为主窗口。** 在同一批有完整 64 条后续的 1,266 个 Shortest 起点上，8、16、32、64 条内有精确回访的分别为 494、724、898、947 个。延长一倍只多覆盖 49 个起点。这个结果只支持回访观察长度，不能证明等待影响在第 32 条截止。
-- **两种机制可同时存在。** Shortest 完整窗口的 395 个无同版本回访起点中，305 个在起点完成登记前已有下一次决策。客户端看到重叠不代表两条请求进入同一 GPU 批次。
+- **Coverage.** Shortest starts account for 2.32%. Split overrides shortest-plus-parity on its own states 10,185 times, including 1,795 idle, 6,857 busy ties and 1,533 unequal queues. Idle decisions account for 17.62%. This breakdown describes a single trajectory.
+- **Version changes.** Every 64 arrivals the last 1,024 prefix tokens change. Among complete Shortest windows, 85.09% have family returns but only 71.13% have version returns. The latter count is 579/677 in the first half of a version and 394/691 in the second. Resetting the index to zero removes within-window transitions. The first start alone yields 75/120, while greedy nonoverlapping segments of 33 yield 568/811.
+- **Window length.** Among 1,266 starts with 64 subsequent arrivals, exact returns within 8, 16, 32 and 64 arrivals number 494, 724, 898 and 947. Doubling 32 adds only 49. This supports the observation window without bounding the duration of latency effects.
+- **Overlap.** Among 395 complete windows without a same-version return, 305 had another decision before recorded completion. Client overlap cannot establish shared GPU batching.
 
-[逐轮覆盖](evidence/trials.csv) · [全部起点与回访](evidence/anchors.csv) · [分主机、场景、版本位置和窗口长度](evidence/summary.csv)
+[Trials](evidence/trials.csv) · [Starting points and returns](evidence/anchors.csv) · [Strata and windows](evidence/summary.csv)
 
-### 对齐同一请求后的新证据
+### Matching the same arrival
 
-逐轮核对计划到达、家族、版本、输入长度。两条轨迹有 828 个共同起点，49 个后续不足 32 条，保留在明细。完整的 779 个中，566 个有同版本回访。按首次同版本回访的实际落点拆开，表中命中量差均为 **Split 减 Shortest**。起点差均为 +1,024 token。
+Match scheduled arrival, family, version and input length within trial. Of 828 shared starts, 49 have fewer than 32 subsequent arrivals and remain in the audit. Of 779 complete windows, 566 have same-version returns. All start with **Split minus Shortest** equal to +1,024 cached tokens.
 
-| Shortest 回访侧 | Split 回访侧 | 对数 | 首次回访命中差 | 起点与回访合计差 |
+| Shortest return | Split return | Pairs | First-return hit difference | Combined difference |
 |---|---|---:|---:|---:|
 | H₀ | H₀ | 248 | 0 | +1,024 |
 | L₀ | H₀ | 198 | 0 | +1,024 |
 | H₀ | L₀ | 73 | −1,024 | 0 |
 | L₀ | L₀ | 47 | −1,024 | 0 |
-| 无同版本回访 | 无同版本回访 | 213 | 不适用 | 不适用 |
+| No return | No return | 213 | N/A | N/A |
 
-120/566 次出现两条合计优势归零。最有辨识力的是最后 47 对同落 L₀，其中 44 对在两条轨迹的起点都登记完成后才回访。**两条请求合计命中打平，不意味着两条延迟打平。** 47 对中 Split 在起点平均快 32.32 ms，回访平均慢 40.99 ms。回访去向由之前的派发和完成共同决定，按这个结果分组会引入选择偏差。需要事前指定回访落点做干预。
+In 120/566 pairs the combined hit advantage disappeared. Of 47 pairs returning to L₀ on both traces, 44 returned after both starting completions were registered. Across those 47 pairs Split was 32.32 ms faster at the start and 40.99 ms slower on return. Previous dispatches and completions affect return destination. Prespecify that destination to avoid selecting by outcome.
 
-### 起点之前就有差异
+### Differences before the starting decision
 
-为与 M3 方向一致，下表延迟差为 **Shortest 减 Split**，正数表示 Split 更快。前后各 32 条是每个片段内 TTFT 求和后再跨起点取平均，单位 ms，不含起点。
+The latency contrast now uses **Shortest minus Split**, positive when Split is faster. Sum TTFT over each set of 32 arrivals excluding the start, then average across starts. Times are in ms.
 
-| 共同起点 | 数量 | 前 32 条 | 起点 | 后 32 条 |
+| Shared starts | Count | Previous 32 | Start | Next 32 |
 |---|---:|---:|---:|---:|
-| 前后完整 | 739 | −191.84 | +33.70 | −239.34 |
-| 主机 A | 386 | −151.84 | +33.91 | −276.38 |
-| 主机 B | 353 | −235.57 | +33.48 | −198.83 |
-| 同轮按序贪心选互不重叠的 65 条 | 391 | −240.53 | +33.85 | −210.86 |
+| Both windows complete | 739 | −191.84 | +33.70 | −239.34 |
+| Host A | 386 | −151.84 | +33.91 | −276.38 |
+| Host B | 353 | −235.57 | +33.48 | −198.83 |
+| Greedy nonoverlapping 65-request windows within trial | 391 | −240.53 | +33.85 | −210.86 |
 
-前窗里两套策略已经各自执行，不能当成随机化前的共同基线。取非重叠窗口后，前后差距的大小关系还会改变。不能把后窗直接归给起点，也不能相减后宣称得到净效应。以上全部为旧数据探索，不作独立样本显著性检验。
+Both policies were already active in the preceding window. Removing overlaps changes even the relative sizes of the before and after differences. Neither the follow-up difference nor a before-after subtraction identifies the effect of one decision. This exploratory reuse warrants no independent-sample significance test.
 
-[共同起点明细](evidence/paired.csv) · [时延诊断与分母](evidence/diagnostic.csv) · [下一步如何验证](M3先导与决策树.md)
+[Pairs](evidence/paired.csv) · [Diagnostics](evidence/diagnostic.csv) · [Pilot design](m3-pilot.md)
 
-## 3　复算和边界
+## Reproduction and limits
 
-在项目根目录运行以下命令，仅需 Python 标准库。第一个脚本从历史归档复算到指定目录，第二个脚本用原日志的 byhit 字段、逆序索引和累计和独立核对项目内 evidence 目录的关键计数及窗口总和。输出缺失用空字段表示，不填零。paired 的 L/H 顺序是 Shortest、Split。short 留作短窗审计，即使有早期回访也不纳入完整窗口统计。
+These standard-library commands require the original private archives. The first regenerates summaries. The second independently checks counts and sums using `byhit`, reverse indices and cumulative sums. Missing fields stay blank. Paired labels follow Shortest then Split. Short windows remain separate even with early returns.
 
-~~~powershell
-python -B -X utf8 M-LIT/window_audit.py --root D:/klpm-results --out M-LIT/recomputed
-python -B -X utf8 M-LIT/check_audit.py D:/klpm-results
-~~~
+```sh
+python -B -X utf8 M-LIT/window_audit.py --root /path/to/results --out M-LIT/recomputed
+python -B -X utf8 M-LIT/check_audit.py /path/to/results
+```
 
-[复算脚本](window_audit.py) · [交叉核对](check_audit.py) · [文件摘要](SHA256SUMS.txt)。输入只读取两个 ZIP 的 slot02/raw/ledger.jsonl，未运行归档内程序。双机原始包 SHA-256 如下。
+[Recompute](window_audit.py) · [Cross-check](check_audit.py) · [Hashes](SHA256SUMS.txt). Only `slot02/raw/ledger.jsonl` is read. No archive code runs.
 
-- tie137_A_20261223_092748_summary.zip　`12c6865bfd6918f8d6606fb4b5fb4aa1fc58f5c459b6005a02272937d424024b`
-- tie137_B_20261223_092751_summary.zip　`078cf64696ea48e00958be2f1d0beacf9b63db658a00b6f19aa2a146de51cf4c`
+- tie137_A_20261223_092748_summary.zip — `12c6865bfd6918f8d6606fb4b5fb4aa1fc58f5c459b6005a02272937d424024b`
+- tie137_B_20261223_092751_summary.zip — `078cf64696ea48e00958be2f1d0beacf9b63db658a00b6f19aa2a146de51cf4c`
 
-本次没有新推理请求或新增独立样本。历史双空闲只表示路由器的两侧在途均已清空。缺少服务端逐步入批和 KV 驻留轨迹，无法从这里认定 GPU 空闲、批次边界、缓存逐出或真实队列等待量。
+No new requests or independent samples were added. Idle means zero requests in flight at the router. Without server admission and KV residency data, GPU idleness, batch boundaries, eviction and true queueing time remain unknown.

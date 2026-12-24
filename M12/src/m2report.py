@@ -12,7 +12,7 @@ def avg(v):
     a=list(v)
     return fmean(a) if a else None
 def fmt(x):
-    return '无有效样本' if x is None else f'{x:.3f}'
+    return 'no valid samples' if x is None else f'{x:.3f}'
 def read(z,n):return json.loads(z.read(n))
 
 def check_segment(log,s,solo):
@@ -146,15 +146,15 @@ def summarize(stage,rows,dest):
         delta={k:v[1]-v[0] for k,v in groups.items()}
         early=fmean(v for k,v in delta.items() if k[-1])
         late=fmean(v for k,v in delta.items() if not k[-1])
-        notes.append(f"M2A　{len(rows)} 个先导片段，目标发送时两个背景均在途 {sum(r['both_live'] for r in rows)}。"
-                     f"发往长侧减短侧，长先发 {early:+.2f} ms，长后发 {late:+.2f} ms。按全部分配统计。")
-        notes.append(f"顺序达成 {sum(r['order_ok'] for r in rows)}，有目标入批记录 {sum(bool(r['tp_views']) for r in rows)}。仅作先导。")
+        notes.append(f"M2A  {len(rows)} pilot segments, both background requests active at target dispatch in {sum(r['both_live'] for r in rows)}."
+                     f" Long minus short replica, long dispatched first {early:+.2f} ms, long dispatched second {late:+.2f} ms. All assignments included.")
+        notes.append(f"Order achieved in {sum(r['order_ok'] for r in rows)}, target batch recorded in {sum(bool(r['tp_views']) for r in rows)}. Pilot only.")
     else:
         fail=sum(r['failed'] for r in rows)
         warm=sum(r['warm_failed'] for r in rows)
-        notes.append(f"{stage}　{len(rows)} 轮，计分失败 {fail}，预热失败 {warm}。首词元发布延迟逐轮 P99 的均值 "
-                     f"{fmt(avg(r['first_publish_p99_ms'] for r in rows))} ms。")
-        if fail or warm:notes.append('存在失败。另查 2 秒截断等待、失败和吞吐，不作独立性能优越声明。')
+        notes.append(f"{stage}  {len(rows)} trials, scored failures {fail}, warm-up failures {warm}. Average per-trial first-token publication lag at P99 is "
+                     f"{fmt(avg(r['first_publish_p99_ms'] for r in rows))} ms.")
+        if fail or warm:notes.append('Failures occurred. Review 2 s capped waits, failures and throughput before interpreting performance.')
     if stage=='M2B':
         sets=defaultdict(dict)
         for r in rows:sets[r['host'],r['rep'],r['scenario']][r['policy']]=r
@@ -163,8 +163,8 @@ def summarize(stage,rows,dest):
         pairs=[]
         for arm in m.ARMS:
             sub=[r for r in rows if r['policy']==arm]
-            notes.append(f"{arm}　平均 TTFT {fmean(r['mean_ms'] for r in sub):.3f} ms，计分符合条件 "
-                         f"{sum(r['eligible'] for r in sub)}，偏离轮换 {sum(r['changed'] for r in sub)}。")
+            notes.append(f"{arm}  mean TTFT {fmean(r['mean_ms'] for r in sub):.3f} ms, eligible scored requests "
+                         f"{sum(r['eligible'] for r in sub)}, deviations from parity {sum(r['changed'] for r in sub)}.")
         for left,right in [('fair','parity'),('work','older')]:
             arrays=[]
             for lab in 'AB':
@@ -176,20 +176,20 @@ def summarize(stage,rows,dest):
                 arrays.append(arr)
             rng=Random(1402026)
             draws=sorted((sum(rng.choices(arrays[0],k=m.NREP))+sum(rng.choices(arrays[1],k=m.NREP)))/(2*m.NREP) for _ in range(16000))
-            notes.append(f"{left} − {right}　{fmean(sum(arrays,[])):+.3f} ms，97.5% 双侧区间 "
-                         f"[{draws[199]:+.3f}, {draws[-200]:+.3f}]。正值表示右侧更快。")
+            notes.append(f"{left} − {right}  {fmean(sum(arrays,[])):+.3f} ms, 97.5% two-sided interval "
+                         f"[{draws[199]:+.3f}, {draws[-200]:+.3f}]. Positive favors the right arm.")
         save(dest,'M2B_pairs.csv',pairs)
     elif stage=='M2C':
         strata=[]
         for gate in ('age','both'):
             sub=[r for r in rows if r['gate']==gate and r['target_i'] is not None]
-            notes.append(f"{gate}　触发 {len(sub)}/32 轮，目标失败 {sum(r['target_status']!='ok' for r in sub)}，"
-                         f"有入批记录 {sum(bool(r['tp_views']) for r in sub)}。")
+            notes.append(f"{gate}  triggered in {len(sub)}/32 trials, target failures {sum(r['target_status']!='ok' for r in sub)}, "
+                         f"with batch records {sum(bool(r['tp_views']) for r in sub)}.")
             for arm in ('low','high'):
                 g=[r for r in sub if r['assign']==arm]
                 vals=[r['target_ms'] for r in g if r['target_ms'] is not None]
-                notes.append(f"　{arm} 分配 {len(g)}，成功 {len(vals)}，目标 TTFT 标准差 "
-                             f"{fmt(stdev(vals) if len(vals)>1 else None)} ms，截断均值 {fmt(avg(r['target_capped'] for r in g))} ms。")
+                notes.append(f"  {arm} assigned {len(g)}, successful {len(vals)}, target TTFT standard deviation "
+                             f"{fmt(stdev(vals) if len(vals)>1 else None)} ms, capped mean {fmt(avg(r['target_capped'] for r in g))} ms.")
             for lab in 'AB':
                 for sc in ('poisson_fixed','burst_mix'):
                     group=[r for r in sub if r['host']==lab and r['scenario']==sc]
@@ -206,11 +206,11 @@ def summarize(stage,rows,dest):
                         part['R_minus_L_'+key]=h-l if h is not None and l is not None else None
                     strata.append(part)
         save(dest,'M2C_strata.csv',strata)
-        notes.append('M2C 仅作可行性与方差先导。未触发轮保留，分层明细见 M2C_strata.csv。')
+        notes.append('M2C estimates feasibility and variance only. Trials without triggers are retained. See M2C_strata.csv.')
     return notes
 
 def combined(archive,paths,dest):
-    notes=['M1 → M2A → M2B → M2C　双机结果核验']
+    notes=['M1 → M2A → M2B → M2C  two-host verification']
     both={};old=[];passed=True
     with zipfile.ZipFile(archive) as launch:
         expected=read(launch,'manifest.json')
@@ -241,7 +241,7 @@ def combined(archive,paths,dest):
     md=dest/'M1'
     md.mkdir()
     ok=analysis_m1.combined(frozen,old,md)
-    notes.append('M1 双机核验'+('通过，详见 M1/report.txt。' if ok else '未通过，查看 M1/report.txt。'))
+    notes.append('M1 two-host verification '+('passed. See M1/report.txt.' if ok else 'failed. See M1/report.txt.'))
     passed=passed and ok
     profiles,tab,_=router.frozen(frozen)
     for stage in m.LENGTH:
@@ -266,8 +266,8 @@ def combined(archive,paths,dest):
             notes+=['']+summarize(stage,rows,dest)
         except Exception as e:
             passed=False
-            notes.append(stage+' 无完整双机比较。'+type(e).__name__+' '+str(e)[:200])
-    notes.insert(1,'各阶段回放完整。' if passed else '存在未完成或核验失败阶段，仅查看已单独核验的阶段。')
+            notes.append(stage+' lacks a complete two-host comparison. '+type(e).__name__+' '+str(e)[:200])
+    notes.insert(1,'All stages replayed successfully.' if passed else 'Some stages are incomplete or failed verification. Use only individually verified stages.')
     (dest/'report.txt').write_text('\n'.join(notes)+'\n',encoding='utf-8-sig')
     print('\n'.join(notes))
     return passed

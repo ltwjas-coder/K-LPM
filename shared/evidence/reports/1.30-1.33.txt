@@ -1,22 +1,22 @@
-﻿1.30–1.33  双机夜间实验
-完整性检查通过。
-正差表示贝叶斯误选代价更低。两项离线试验分开解释。
-A COMPLETED []
-B COMPLETED []
-1.30 有效序列 124，有效分层 8/8。
-Half 减 Bayesian 为 +1.613 ms，95% 区间 [+0.945, +2.275]。支持贝叶斯降低误选代价。
-1.31 有效序列 60，有效分层 32/32。
-Half 减 Bayesian 为 +0.536 ms，95% 区间 [-0.017, +1.082]。小样本探索性结果。
-1.32 共 16/16 个有效配对，每个策略每对 48 次单发。
-half 平均单发首 token 1046.11 ms，决策 71.52 微秒。
-bayes 平均单发首 token 1045.59 ms，决策 74.07 微秒。
-1.33 完整归档的计时轮次 120/120。按机器和轮次等权，尾延迟为各轮分位数的均值。
-40% half  TTFT 217.3 ms，3.20 次/秒，SLO 达标 100.0%，失败 0.0%。
-40% bayes  TTFT 217.0 ms，3.20 次/秒，SLO 达标 100.0%，失败 0.0%。
-70% half  TTFT 223.2 ms，5.60 次/秒，SLO 达标 100.0%，失败 0.0%。
-70% bayes  TTFT 227.3 ms，5.59 次/秒，SLO 达标 100.0%，失败 0.0%。
-90% half  TTFT 242.5 ms，7.21 次/秒，SLO 达标 100.0%，失败 0.0%。
-90% bayes  TTFT 246.2 ms，7.21 次/秒，SLO 达标 100.0%，失败 0.0%。
-1.31 每个分层仅两条预排序列，区间仅用于探索，个别分层可能无法估计内部波动。
-1.30/31 基于双发回放。1.32/33 为受控合成单发验证。1.33 使用在线代理量，不能视为生产验证。
-未完成的时段不参与汇总。1.33 每台机器单独校准，SLO 为从计划到达到首 token 不超过 2 秒，失败计不达标。
+1.30–1.33 | Overnight study on two hosts
+Integrity checks passed.
+Positive differences indicate lower regret for the Bayesian rule. Interpret the two offline trials separately.
+Host A completed.
+Host B completed.
+1.30 Valid sequences 124, valid strata 8/8.
+Half minus Bayesian +1.613 ms, 95% interval [+0.945, +2.275]. Supports lower Bayesian regret.
+1.31 Valid sequences 60, valid strata 32/32.
+Half minus Bayesian +0.536 ms, 95% interval [-0.017, +1.082]. Exploratory small sample.
+1.32 Valid pairs 16/16. Each policy made 48 single dispatches per pair.
+half mean TTFT 1046.11 ms, decision time 71.52 microseconds.
+bayes mean TTFT 1045.59 ms, decision time 74.07 microseconds.
+1.33 Archived timed trials 120/120. Weight hosts and trials equally. Tail latency averages trial quantiles.
+40% half  TTFT 217.3 ms, 3.20 requests/s, SLO attainment 100.0%, failures 0.0%.
+40% bayes  TTFT 217.0 ms, 3.20 requests/s, SLO attainment 100.0%, failures 0.0%.
+70% half  TTFT 223.2 ms, 5.60 requests/s, SLO attainment 100.0%, failures 0.0%.
+70% bayes  TTFT 227.3 ms, 5.59 requests/s, SLO attainment 100.0%, failures 0.0%.
+90% half  TTFT 242.5 ms, 7.21 requests/s, SLO attainment 100.0%, failures 0.0%.
+90% bayes  TTFT 246.2 ms, 7.21 requests/s, SLO attainment 100.0%, failures 0.0%.
+1.31 has only two scheduled sequences per stratum. Some strata may lack variance estimates. Intervals are exploratory.
+1.30/31 replay dual dispatches. 1.32/33 validate controlled synthetic single dispatch. 1.33 uses live proxy quantities outside production.
+Exclude incomplete periods. Calibrate each host separately in 1.33. The SLO allows 2 seconds from scheduled arrival to first token. Failures miss it.

@@ -1,249 +1,255 @@
-# 大模型推理中基于客户端事件的批次剩余时间感知路由
+# Residual Batch-Aware Routing for Large Language Model Inference Using Client Events
 
-## 摘要
+*Draft V3. This paper covers experiments through 1.19. The [experiment log](EXPERIMENT_LOG.md) documents later single-dispatch studies.*
 
-推理副本上尚未返回首词元的请求，有些仍在排队，有些已接近执行完毕。路由器如何区分这两种状态？本文在两台服务器上开展双副本配对实验。固定队列中，仅调整三条同优先级请求的顺序，便能使两个副本的首词元延迟排序随词元预算反转。动态到达时，我们提出批次剩余时间感知路由（RBR），利用客户端派发和首词元返回时间、已知请求长度与预热前缀长度，估计当前批次的组成及剩余耗时。在两组历史回放中，按剩余耗时选路，将最近回包规则的平均误选代价分别从 48.75 和 58.94 毫秒降至 17.87 和 21.74 毫秒。但在至少一侧错过下一批的 41 次双发中，平均代价从 76.00 升至 125.29 毫秒。结果表明，估计当前批次的剩余耗时有助于选择副本，而目标能否进入下一批是该方法的重要限制。上述结果来自单词元生成与离线双发回放，尚需在线单发验证。
+## Abstract
 
-关键词　大模型推理、请求路由、前缀缓存、批次调度、首词元延迟
+Some requests that have yet to return a first token are still queued, while others are close to completion. How can a router distinguish them? We run paired experiments on two servers with two replicas each. In fixed queues, changing the order of three equal-priority requests is enough to reverse the ranking of the replicas by time to first token as the token budget changes. For dynamic arrivals we propose Residual Batch-aware Routing (RBR). It estimates the composition and remaining duration of the active batch from client dispatch times, first-token receipts, input lengths and warmed prefix lengths. In two historical replays, routing by remaining duration reduced mean regret from 48.75 and 58.94 ms under the most recent response rule to 17.87 and 21.74 ms. In 41 dual dispatches where the target missed the next batch on at least one replica, however, mean regret increased from 76.00 to 125.29 ms. Remaining batch time can guide replica selection, but admission to the next batch limits its usefulness. These results concern single-token generation and offline dual-dispatch replay. Online single-dispatch validation remains necessary.
 
-## 1　引言
+**Keywords** · LLM inference, request routing, prefix caching, batch scheduling, time to first token
 
-在一次双副本实验中，副本 H 已有 110 毫秒没有返回首词元，副本 L 仅有 19 毫秒。如果两侧批次耗时相近，H 似乎更接近下一次调度。但按两侧请求的待计算量和缓存前缀估算，H 的当前批次共需约 417 毫秒，L 只需约 175 毫秒。扣除已经过的时间后，H 预计还需 307 毫秒，L 只需 156 毫秒。将同一目标请求同时发往两侧，实测 L 早 124 毫秒返回首词元。为什么较久没有回包的副本反而更慢？
+## 1. Introduction
 
-这个例子把副本选择与副本内部调度联系起来。前缀缓存允许模型复用已经计算的键值状态，局部调度器则决定优先处理哪些请求。SGLang 的 RadixAttention 支持跨请求复用前缀状态。[^1] Dexter 等提出的 k-LPM 研究了前缀复用与等待公平性之间的权衡。[^2] 本文固定副本内部的最长前缀匹配策略（LPM），研究路由器在发送请求之前能从副本状态中推断什么。
+In one experiment, replica H had gone 110 ms without returning a first token, compared with 19 ms for L. If batches took similar times, H might seem closer to scheduling its next batch. Yet the estimated total durations based on pending work and cached prefixes were 417 ms for H and 175 ms for L. Subtracting elapsed time left 307 ms on H and 156 ms on L. When we sent the same target to both replicas, L returned its first token 124 ms earlier. Why was the replica with the longer response gap slower?
 
-已有路由方法对状态的使用粒度不同。LMetric 将新增预填充词元数与当前批大小相乘，为候选实例打分。[^3] Patel 等提出的 BEA 根据实例工作负载快照模拟后续组批，直至目标请求产生首词元。[^4] simSched 则利用引擎状态异步回放尚在处理的请求。[^5] 当路由器只能观察请求的派发和返回事件时，重建批次还面临一个问题。尚未返回首词元的请求可能已经执行了大半，也可能仍在等待调度。将它们全部视作排队请求，可能重复计算已经完成的工作。
+Replica selection depends on local scheduling. Prefix caching lets the model reuse computed key-value states, while the local scheduler decides which requests to prioritize. SGLang's RadixAttention supports prefix reuse across requests.[^1] Dexter et al. study the trade-off between reuse and waiting fairness in k-LPM.[^2] We keep longest prefix matching (LPM) fixed within replicas and ask what a router can infer before dispatch.
 
-本文先在固定队列中分离同批工作量、缓存前缀分布与请求顺序的影响，再用动态流量检验返回时序能否补充工作量信息。在此基础上，我们构建批次剩余时间感知路由（Residual Batch-aware Routing，RBR），将当前批次的估计剩余时间与后续排队时间分开。最后，我们对照调度记录，分析何时只估计当前批次就足以选路，以及哪些请求会因此被误判。
+Routing methods use different levels of state detail. LMetric multiplies new prefill tokens by current batch size to score instances.[^3] BEA simulates batching from workload snapshots until the target produces a first token.[^4] simSched asynchronously replays outstanding requests using engine state.[^5] A router limited to dispatch and response events faces an ambiguity. A request without a first token may be well into execution or still awaiting scheduling. Treating it as entirely queued can count work already done.
 
-## 2　问题定义与测量方法
+We isolate batch workload, prefix distribution and request order in fixed queues, then test whether response timing complements work estimates under dynamic arrivals. RBR separates estimated residual time in the current batch from subsequent queueing. Finally, we use scheduling records to identify when current-batch estimates suffice and when they mislead.
 
-### 2.1　一次选路的代价
+## 2. Problem and measurement
 
-我们把客户端发出目标请求至收到首个输出词元的时间记为首词元延迟（time to first token，TTFT）。以 H 和 L 标记两种逻辑工作负载，记两侧实测延迟为 T(H) 和 T(L)，预先选择 H 侧的概率为 p。为同时观察两个候选结果，客户端在决策时刻冻结可见状态，随后将相同目标请求近乎同时发往同机的两个副本。每组条件交换两侧的物理放置，以减小固定硬件差异的影响。
+### 2.1. Regret for one decision
 
-一次决策的期望误选代价为 pT(H) + (1 − p)T(L) − min(T(H), T(L))。选对时记零，选错时记两侧延迟差的绝对值，评分相同时按等概率选择的期望值计入一半差值。例如，两侧分别耗时 600 和 800 毫秒，选择较慢一侧的代价为 200 毫秒，平局为 100 毫秒。平均值包含所有计入分析的测量，包括选对的样本。
+In this study, time to first token (TTFT) runs from client dispatch to receipt of the first output token. Let H and L label logical workloads, T(H) and T(L) their measured delays, and p the probability of choosing H before dispatch. To observe both outcomes, the client freezes visible state and sends identical targets nearly simultaneously to two replicas on one host. We swap physical placements for each condition to reduce hardware bias.
 
-### 2.2　工作量与返回时序
+Expected regret is **pT(H) + (1 − p)T(L) − min(T(H), T(L))**. A correct choice costs zero, a wrong one the absolute difference and a tied score half the difference under uniform random choice. For 600 and 800 ms, the slower choice costs 200 ms and a tie costs 100 ms. Mean regret includes correct decisions.
 
-在合成请求实验中，客户端已知各请求的输入长度和预热前缀长度。二者之差为待计算词元数。我们将已发出且尚未收到首词元的背景请求记为未返回请求。Count 选择未返回请求较少的一侧，Reverse Count 选择较多的一侧。FullToken 汇总所有未返回请求与目标请求的待计算词元数。
+### 2.2. Work and response timing
 
-Ahead 和 Through 均将目标插入未返回请求集合，按前缀命中长度降序排列。Ahead 只累计排在目标之前的待计算词元。Through 按请求数上限和词元预算依次组批，加入下一条请求会使词元数达到或超过预算时另起一批，累计至目标所在批次的末尾。两者均选择累计值较小的一侧。两者只使用决策时可见的信息。在动态流量下，这种近似把已在执行的请求也视为仍待组批。
+The synthetic client knows each input length and warmed prefix length. Their difference gives the number of tokens requiring computation. We call dispatched background requests without a first token outstanding. Count chooses fewer outstanding requests, Reverse Count chooses more and FullToken sums uncached tokens of all outstanding requests and the target.
 
-为了区分待算量相同、缓存历史不同的批次，我们还考察 Hybrid 规则。对于已缓存 h 个词元、尚需计算 u 个词元的请求，按因果注意力可见范围计算每层每头的有效配对数 uh + u(u + 1)/2。Hybrid 仅在 Through 打平时，选择截至目标批末累计配对数更少的一侧。配对数刻画计算结构，无法直接换算为 GPU 时间。
+Ahead and Through insert the target among outstanding requests in descending order of prefix hits. Ahead counts only uncached tokens ahead of the target. Through forms batches subject to the request cap and token budget. If the next request would reach or exceed the budget, it starts another batch. Through sums work through the end of the target batch. Both choose the smaller sum using decision-time information. With dynamic arrivals, this approximation treats running work as still awaiting batching.
 
-最近回包规则只使用客户端在决策前已收到的背景请求首词元。对每个副本，计算从最近一次收到首词元到决策时刻的间隔，选择间隔更长的一侧。直觉是，若相邻批次耗时接近且副本持续繁忙，较长的间隔可能意味着更接近下一次调度。空闲或长批次同样会拉长间隔，因此这一解释需要用调度记录检验。
+Hybrid distinguishes batches with equal new work and different cached context. For h cached tokens and u new tokens the causal attention pattern has uh + u(u + 1)/2 valid pairs per head per layer. On Through ties only, Hybrid minimizes accumulated pairs through the target batch. This describes computational structure without directly predicting GPU time.
 
-### 2.3　实验平台与样本
+LastReturn uses only background first tokens received before the decision. It chooses the longer elapsed time since the most recent first token. For continuously busy replicas with similar batch durations, that can signal an approaching scheduling opportunity. Idleness and long batches can also create long gaps. We check this interpretation against scheduler records.
 
-两台服务器各配备 8 张 NVIDIA RTX 6000D。每台运行两个四卡张量并行（TP4）副本，使用 Llama-3.1-8B-Instruct 和 SGLang 1.0.0。实验关闭分块预填充与调度重叠，每条请求生成一个词元。每次测量前先预热前缀，测量后等待请求排空。实验 1.11 至 1.18 每侧有 20 条合成背景请求与一条目标请求。实验 1.19 将背景请求减至四条，以便逐条核对组批边界。
+### 2.3. Platform and samples
 
-固定队列实验在所有请求到齐后统一放行。动态实验取消这一限制，目标输入为 8,192 个词元，其中 4,608 个命中缓存。实验 1.16 和 1.17 各有 16 条背景请求安排在目标之前、4 条在之后。实验 1.18 将此前到达的数量改为 12、16 或 18，并独立控制两侧是否共享到达计划与输入长度序列。
+Each server has 8 NVIDIA RTX 6000D GPUs and runs two four-GPU tensor-parallel (TP4) replicas of Llama-3.1-8B-Instruct with SGLang 1.0.0. We disable chunked prefill and overlapping scheduling and generate one token per request. We warm prefixes before each measurement and drain requests afterward. Experiments 1.11–1.18 use 20 synthetic background requests and one target per replica. Experiment 1.19 reduces the background to four to inspect batch boundaries request by request.
 
-### 2.4　配对、对照与区间估计
+Fixed queues release all requests together after arrival. Dynamic experiments remove this barrier. The target contains 8,192 tokens with 4,608 cached. Experiments 1.16 and 1.17 schedule 16 background requests before and 4 after the target. Experiment 1.18 varies earlier arrivals among 12, 16 and 18 and independently controls whether replicas share arrival schedules and input length sequences.
 
-实验 1.11 对同一种子的两次物理放置取平均。其余固定队列实验在同一区组内设置实验和对照条件，每个条件交换物理位置。先分别计算两次放置的平均延迟差 T(H) − T(L)，再用实验条件减去对照条件，记为净差。净差为正表示 H 相对更慢。按净差评估策略时，选错的代价为其绝对值，平局为一半。动态实验直接使用每次双发的延迟，另用同条件对照估计噪声。两类代价的数量级不宜直接比较。
+### 2.4. Pairing, controls and intervals
 
-表 1　双副本实验的样本构成（含对照，不含预热）
+Experiment 1.11 averages physical placements within seed. Other fixed-queue experiments include treatment and control in each block, swapping placements for each condition. First average T(H) − T(L) over placements, then subtract the control average from the treatment average. A positive net difference means H is relatively slower. A wrong choice costs the absolute net difference and a tie half that amount. Dynamic experiments use individual dual-dispatch delays and separate identical-condition controls to estimate noise. The two regret scales are not directly comparable.
 
-| 实验 | 正式双发 | 配对纳入 | 配对单位 |
-| --- | ---: | ---: | --- |
-| 1.11 | 96 | 96 | 48 个种子 |
-| 1.12 | 96 | 96 | 24 个区组 |
-| 排名与待算量扩展 | 1,352 | 1,352 | 338 个区组 |
-| 1.13 | 96 | 96 | 24 个区组 |
-| 1.14 | 17,620 | 17,088 | 534 个区组 |
-| 1.15 | 3,512 | 3,440 | 215 个区组 |
-| 1.16 | 3,054 | 3,012 | 753 个区组 |
-| 1.17 | 20,060 | 19,856 | 2,482 个区组 |
-| 1.18 | 3,034 | 2,960 | 74 个周期 |
-| 1.19 | 68,560 | 68,304 | 8,538 个区组 |
-| 合计 | 117,480 | 116,300 | 含重复配置与互换 |
+**Table 1. Dual-dispatch samples including controls and excluding warm-up**
 
-多配置比较要求同一主机、同一轮次内的目标和物理互换记录配齐。实验 1.18 进一步要求完整周期。实验 1.19 取两种预算的区组交集。全表共 1,180 次双发因未配齐而未纳入，其中 256 次来自实验 1.19。后文回放复用表中记录。我们保留预测与实测批次不符的有效样本。区间采用按主机分层的配对自助法，实验 1.17 同时按轮次分层。实验 1.11 至 1.13 以种子或区组为单位重采样 20,000 次，第 3、4 节的实验 1.15 至 1.18 以完整区组或周期为单位重采样 3,000 次。除 1.18 的两项主检验外，区间均未作多重比较校正。
+| Experiment | Formal dual dispatches | Included in pairs | Pairing unit |
+|---|---:|---:|---|
+| 1.11 | 96 | 96 | 48 seeds |
+| 1.12 | 96 | 96 | 24 blocks |
+| Rank and workload extension | 1,352 | 1,352 | 338 blocks |
+| 1.13 | 96 | 96 | 24 blocks |
+| 1.14 | 17,620 | 17,088 | 534 blocks |
+| 1.15 | 3,512 | 3,440 | 215 blocks |
+| 1.16 | 3,054 | 3,012 | 753 blocks |
+| 1.17 | 20,060 | 19,856 | 2,482 blocks |
+| 1.18 | 3,034 | 2,960 | 74 cycles |
+| 1.19 | 68,560 | 68,304 | 8,538 blocks |
+| Total | 117,480 | 116,300 | Includes repeated configurations and swaps |
 
-## 3　固定队列下的批次组成
+Multi-configuration comparisons require matching targets and physical swaps on the same host and round. Experiment 1.18 also requires complete cycles and 1.19 intersects blocks across budgets. Incomplete pairing excluded 1,180 dual dispatches, including 256 from 1.19. Later replays reuse these records. Valid observations remain even when predicted and actual batches differ. We bootstrap pairs within host, additionally stratifying by round for 1.17. Experiments 1.11–1.13 use 20,000 seed or block resamples. Experiments 1.15–1.18 in Sections 3 and 4 use 3,000 complete block or cycle resamples. Only the two primary tests of 1.18 adjust for multiple comparisons.
 
-在非对称缓存实验 1.11 中，两侧目标输入相同，命中长度可不同。48 个种子上，按目标命中量选路的平均代价为 30.36 毫秒，只看目标前方工作量的 Ahead 为 31.16 毫秒，计入目标自身后为 16.23 毫秒，Through 为 0.07 毫秒。该结果来自特定的合成队列。为识别差异来源，以下实验分别控制待算量、上下文和批次边界。
+## 3. Batch composition in fixed queues
 
-### 3.1　排在目标之后的请求何时影响延迟
+In asymmetric-cache experiment 1.11, targets have identical inputs and potentially different hits. Across 48 seeds, choosing by target hits cost 30.36 ms on average, Ahead cost 31.16 ms, adding the target itself cost 16.23 ms and Through cost 0.07 ms. To understand this synthetic result we control work, context and batch boundaries separately.
 
-实验 1.12 在两侧各准备 21 条长度为 8,192 的请求。目标命中 4,096 个词元，按 LPM 排第十。每批最多四条，预算为 32,768 个词元。我们固定前九条请求与目标自身的计算量，通过重新分配其余请求的缓存命中量，使两侧的总待计算词元数保持相同。
+### 3.1. When requests behind the target matter
 
-实验条件下，目标同批的最后两条请求在 H 侧共需计算 11,776 个词元，在 L 侧共需计算 8,704 个。对照条件下，两侧这两条请求的工作量相等，缓存命中分布的差异留在后续批次。对每个区组，我们先对两种物理放置下的 H、L 延迟差取平均，再用实验条件的差值减去对照条件的差值。
+Experiment 1.12 prepares 21 requests of length 8,192 on each side. The target has 4,096 hits and ranks tenth under LPM. The cap is four requests and the budget 32,768 tokens. We hold the first nine requests and target work fixed and redistribute hits among remaining requests to keep total uncached tokens equal.
 
-在 24 个区组、96 次双发中，实验条件下 H 侧平均慢 141.98 毫秒，对照条件下 H 侧平均快 0.70 毫秒。按未舍入值计算，区组内差值的均值为 142.69 毫秒，24 个区组方向一致，按主机分层重采样得到的 95% 置信区间为 [141.29, 144.07] 毫秒。这个结果说明，在该组批条件下，截止到目标位置的工作量会遗漏一部分直接影响首词元返回的计算。
+Under treatment, the final two requests in the target batch require 11,776 tokens on H and 8,704 on L. Under control their work is equal, with hit distribution differences deferred to later batches. For each block we average the H–L difference over placements, then subtract control from treatment.
 
-扩展实验把目标置于第 6、10、14 位，均为各自批次的第二条，并独立改变同批后方请求的待算量。338 个区组的净差均为正。表 2 显示，三个排名下的平均净差随待算量同步上升。三个排名的批内位置相同，尚未覆盖目标处在批末的情况。
+Across 24 blocks and 96 dual dispatches, H was 141.98 ms slower under treatment and 0.70 ms faster under control. Using unrounded data, the mean within-block difference was 142.69 ms. All 24 blocks agreed in sign. The host-stratified 95% confidence interval was [141.29, 144.07] ms. Stopping the work estimate at the target misses computation affecting first-token delivery.
 
-表 2　同批后方工作量增加时的平均净差（毫秒）
+An extension put the target at ranks 6, 10 and 14, always second in its batch, and independently varied the work behind it in that batch. All 338 blocks had positive net differences. The mean increased with added work at every rank. These placements do not cover a target at the end of its batch.
 
-| 目标排名 | 增加 1,024 词元 | 增加 2,048 词元 | 增加 3,072 词元 |
-| --- | ---: | ---: | ---: |
-| 第 6 位 | 41.82 | 96.04 | 142.34 |
-| 第 10 位 | 39.53 | 95.16 | 141.31 |
-| 第 14 位 | 39.71 | 95.91 | 141.44 |
+**Table 2. Mean net difference in ms as later requests in the batch add work**
 
-### 3.2　每批待算量相等时，上下文仍有影响
+| Target rank | +1,024 tokens | +2,048 tokens | +3,072 tokens |
+|---|---:|---:|---:|
+| 6 | 41.82 | 96.04 | 142.34 |
+| 10 | 39.53 | 95.16 | 141.31 |
+| 14 | 39.71 | 95.91 | 141.44 |
 
-实验 1.13 保持各批待算词元数不变。目标仍排第十，缓存命中 4,608 个词元。与它同批的最后两条请求各计算 3,840 个新词元，H 侧各有 4,352 个已缓存词元，实验条件下 L 侧各有 1,280 个。后续批次补足差额，两侧总输入、命中量和待算量相等。
+### 3.2. Context matters at equal new tokens per batch
 
-此时 Through 给出平局，但 H 侧目标批次每层每头多出 23,592,960 个理论注意力配对。24 个区组的净差均为正，平均为 10.23 毫秒，95% 区间为 [9.72, 10.78] 毫秒。第三批到第四批的调度记录间隔经相同的对照校正后，平均相差 10.47 毫秒。前缀长度还可能改变访存和内核选择，因此无法将全部延迟差归因于注意力算术量。
+Experiment 1.13 holds new tokens per batch constant. The tenth-ranked target has 4,608 hits. The last two requests in its batch each compute 3,840 new tokens with 4,352 cached on H and 1,280 on L under treatment. Later batches compensate so total input, hits and new work match.
 
-### 3.3　词元预算改变时，较快的副本可能反转
+Through ties, yet the H target batch has 23,592,960 additional theoretical attention pairs per head per layer. All 24 blocks were positive, averaging 10.23 ms with a 95% interval of [9.72, 10.78] ms. The interval between scheduling records for batches three and four differed by 10.47 ms after the same control adjustment. Prefix length may also change memory access and kernel selection, precluding attribution solely to attention arithmetic.
 
-实验 1.14 在每批最多 4 条或 8 条请求的条件下，分别测试 12,288、16,384、24,576 和 32,768 个词元的预算。边界组在目标附近的两条请求与更晚的四条请求之间重新分配缓存命中量。对每个区组，八种配置重放同一对工作负载。预算决定哪些请求与目标同批，因此相同的缓存分配差异可能产生相反的时延排序。
+### 3.3. Token budgets can reverse replica rankings
 
-在 174 个配齐的边界区组中，批上限为 4 时，预算从 12,288 提高到 32,768，平均净差从 −73.27 变为 +67.30 毫秒。逐区组比较有 114 个净差变号。为减少接近零的差值受噪声影响，我们事后要求两端绝对值均超过 10 毫秒，仍有 67 个区组变号。批上限为 8 时，对应数量为 87 个和 53 个。由于两侧的缓存分配也发生变化，我们在第 3.5 节固定请求集合，单独考察排列顺序。
+Experiment 1.14 crosses caps of 4 and 8 with budgets of 12,288, 16,384, 24,576 and 32,768 tokens. Boundary cases redistribute hits between two requests near the target and four later ones. Each block replays the same workload pair across all eight configurations. The budget changes target batch membership, allowing one allocation difference to produce opposite latency rankings.
 
-实验 1.14 有 31 次双发的预测组批与实测不符，均出现在混合负载中，其中 30 次进入配对分析。若将这些记录涉及的 21 个工作负载从全部配置一并移除，混合组 Through 的代价由 0.33 变为 0.35 毫秒，Ahead 则由 36.62 变为 33.96 毫秒。上述剔除仅用于敏感性分析。
+Across 174 paired boundary blocks at cap 4, increasing the budget from 12,288 to 32,768 moved the mean net difference from −73.27 to +67.30 ms. Signs changed in 114 blocks. Requiring both magnitudes to exceed 10 ms in a post hoc noise check retained 67 reversals. At cap 8 the corresponding counts were 87 and 53. Section 3.5 fixes the request set to isolate order from cache allocation.
 
-### 3.4　新随机种子下的两项检验
+In 1.14 predicted and observed batching differed for 31 dual dispatches, all in mixed workloads. Of these, 30 entered paired analysis. Removing all 21 affected workloads across configurations for sensitivity changed mixed-group Through regret from 0.33 to 0.35 ms and Ahead from 36.62 to 33.96 ms.
 
-实验 1.15 使用新随机种子。每批最多 4 条时，词元预算取 12,288 或 32,768。每批最多 8 条时，预算取 16,384 或 24,576。混合负载的 72 个区组中，Ahead 和 Through 的平均净误选代价分别为 45.410 和 0.099 毫秒，配对差为 45.311 毫秒，95% 区间为 [31.478, 60.807] 毫秒。上下文组的 73 个区组在四种配置下均出现 Through 平局。使用 Hybrid 处理平局后，平均代价从 2.326 降至 0.245 毫秒，配对差为 2.081 毫秒，95% 区间为 [1.734, 2.433] 毫秒。两项结果分别支持估计目标批次边界和在待算量相同时区分上下文。
+### 3.4. Two tests with fresh seeds
 
-### 3.5　只改变同优先级请求的顺序能否使排序反转
+Experiment 1.15 uses budgets of 12,288 or 32,768 for cap 4 and 16,384 or 24,576 for cap 8. In 72 mixed blocks Ahead and Through averaged 45.410 and 0.099 ms of net regret, a paired difference of 45.311 ms with a 95% interval of [31.478, 60.807] ms. Through tied in all four configurations across 73 context blocks. Hybrid reduced mean regret from 2.326 to 0.245 ms, a paired difference of 2.081 ms with a 95% interval of [1.734, 2.433] ms. These tests support estimating target batch boundaries and distinguishing context at equal work.
 
-实验 1.19 向两侧发送相同的五条请求，并为每条请求预热相同的前缀。目标最后发出，按命中长度重排后位列第二。前两条分别需要计算 2,048 和 3,584 个词元，合计 5,632 个。其余三条均命中 1,024 个词元，按到达顺序打破平局。主实验令 H 侧三条请求的待算量依次为 7,168、3,072、3,072，L 侧依次为 3,072、3,072、7,168。
+### 3.5. Reversals from ordering equal-priority requests alone
 
-每批最多四条请求，待算量必须严格小于预算，遇到放不下的请求即结束当前批次。在 12,288 的预算下，H 侧第三条请求会使总量增至 12,800，因此目标批次只计算 5,632 个词元。L 侧可以纳入两条小请求，共计算 11,776 个。预算提高至 24,576 后，两侧都触及四条的数量上限，H 侧改为计算 15,872 个词元，超过 L 侧的 11,776 个。
+Experiment 1.19 sends the same five requests to each side with identical prefix warm-up per request. The target arrives last and ranks second after sorting by hits. The first two require 2,048 and 3,584 new tokens, totaling 5,632. Each remaining request has 1,024 hits and ties break by arrival order. In the primary experiment their new token counts are 7,168, 3,072, 3,072 on H and 3,072, 3,072, 7,168 on L.
 
-两台主机以相反顺序交替运行两种预算。每个完整区组含八次双发，覆盖两种预算、异序实验与同序对照，以及两次物理放置。主实验的 4,267 个区组中，低预算和高预算下的平均净差分别为 −222.761 和 +191.450 毫秒，相差 414.211 毫秒。所有区组均满足低预算净差低于 −10 毫秒且高预算净差高于 +10 毫秒。两端阈值提高至 20 毫秒后，结论不变。同序对照的绝对时差中位数为 0.449 毫秒。
+Batches contain at most four requests and strictly fewer tokens than the budget. The first request that does not fit ends the batch. At 12,288, the third request on H would bring work to 12,800, leaving only 5,632 in the target batch. L admits two small requests for 11,776. At 24,576 both hit the four-request cap. H now processes 15,872 versus 11,776 on L.
 
-将大请求缩至 6,656 个词元，加入后恰好达到低预算，按严格上界仍须另起一批，1,423 个区组全部反转。再缩至 6,144 个词元后可以入批，1,424 个区组均未达到反转标准。三条请求等长时，另 1,424 个区组也均未反转。各组的请求顺序和组批记录均与设计相符。这些重复测量检验的是指定请求形状下的可重复性，无法估计自然流量中的反转概率。
+Hosts alternate budgets in opposite orders. Each complete block has eight dual dispatches across two budgets, different-order treatment versus same-order control and two placements. In 4,267 primary blocks, mean net differences were −222.761 and +191.450 ms, a swing of 414.211 ms. Every block was below −10 ms at low budget and above +10 ms at high budget. Raising both thresholds to 20 ms left the result unchanged. Median absolute time difference in same-order controls was 0.449 ms.
 
-## 4　动态到达下的副本选择
+Shrinking the large request to 6,656 exactly fills the low budget, still requiring a new batch. All 1,423 blocks reversed. At 6,144 it fit and none of 1,424 blocks met the reversal criterion. With three equal lengths none of another 1,424 reversed. Order and batch records matched the design throughout. Repetition measures reproducibility for these shapes. The reversal rate in natural traffic remains unknown.
 
-### 4.1　批次估计对配置与快照时效的依赖
+## 4. Replica selection with dynamic arrivals
 
-实验 1.16 比较稳定与突发到达，采用两种配置。每批最多 4 条时，词元预算为 12,288。每批最多 8 条时，预算为 24,576。2,408 次实验双发中，Through 比 Ahead 平均减少 41.85 毫秒的误选代价，95% 区间为 [26.96, 57.02] 毫秒。将状态快照回退 250 毫秒后，Through 的代价增加 13.80 毫秒，95% 区间为 [2.61, 25.56] 毫秒。由于两种配置同时改变了请求上限和词元预算，这一对照无法分离两者的作用。
+### 4.1. Configuration and snapshot freshness
 
-实验 1.17 让背景请求按稳定或突发模式到达。每批请求数上限取 4 或 8，词元预算取 12,288 或 24,576。我们在同一主机、同一轮次内保留四种配置均有效且完成物理互换的区组。20,060 次双发中，15,888 次进入实验组，3,968 次进入同条件对照组，其余 204 次未进入配对分析。
+Experiment 1.16 compares steady and bursty arrivals under cap 4 with budget 12,288 and cap 8 with budget 24,576. Across 2,408 treatment dual dispatches, Through reduced mean regret relative to Ahead by 41.85 ms, 95% interval [26.96, 57.02] ms. A snapshot 250 ms older raised Through regret by 13.80 ms, 95% interval [2.61, 25.56] ms. The configurations vary cap and budget together.
 
-在实验组中，Through 相比 Ahead 将平均误选代价从 135.52 降至 89.67 毫秒。按主机和轮次分层、以完整区组为单位重采样，配对差为 45.86 毫秒，95% 置信区间为 [40.60, 51.30] 毫秒。将 Through 使用的快照回退 250 毫秒，代价又增加 16.02 毫秒，95% 置信区间为 [11.55, 20.64] 毫秒。
+Experiment 1.17 crosses steady and bursty traffic with caps of 4 or 8 and budgets of 12,288 or 24,576. Retain blocks valid under all four configurations with physical swaps within host and round. Of 20,060 dual dispatches, 15,888 entered treatment, 3,968 identical-condition controls and 204 lacked complete pairing.
 
-按配置拆分后，Through 的优势并不均匀。每批最多 8 条、预算 12,288 时，Ahead 减 Through 仅为 1.64 毫秒，95% 区间为 [−3.83, 7.05] 毫秒。保持相同请求上限，将预算加倍，差值达到 105.72 毫秒，95% 区间为 [91.15, 119.46] 毫秒。较大的请求上限本身不足以保证完整批次估计更有价值。
+In treatment, Through lowered mean regret from 135.52 to 89.67 ms relative to Ahead. Resampling whole blocks by host and round gave a paired difference of 45.86 ms, 95% confidence interval [40.60, 51.30] ms. Aging the snapshot by 250 ms raised Through regret by 16.02 ms, 95% interval [11.55, 20.64] ms.
 
-### 4.2　未返回请求较多的副本为何可能更快
+At cap 8 with budget 12,288, Ahead minus Through was just 1.64 ms, 95% interval [−3.83, 7.05] ms. Doubling the budget at the same cap raised the difference to 105.72 ms, 95% interval [91.15, 119.46] ms. A larger request cap alone cannot guarantee greater value from estimating whole batches.
 
-在实验 1.17 两侧未返回请求数不同的 11,711 次测量中，请求较多的一侧平均耗时 705.57 毫秒，请求较少的一侧为 811.55 毫秒。这个反常排序促使我们检查请求的返回时序。一次批量返回会同时减少多条未返回记录，尚未出现下一次返回时，计数又会随新请求到达而增加。于是，较高的计数可能同时反映负载和距上次返回的时长。
+### 4.2. Why might the replica with more outstanding requests be faster?
 
-### 4.3　改变背景流量后，时间信号是否仍然有效
+Across 11,711 measurements with unequal counts in 1.17, the replica with more outstanding requests averaged 705.57 ms and the one with fewer averaged 811.55 ms. This reversal motivated a closer look at response timing. A batch of responses removes several outstanding requests at once. Counts then rise as requests arrive before the next responses. High counts can therefore reflect both load and elapsed time since the last response.
 
-实验 1.18 分别控制两侧背景请求的到达计划与输入长度是否独立生成，另设同条件对照。两台主机各保留 37 个完整周期，每周期覆盖两种流量模式、五种条件、两种配置和两次物理放置，配置沿用实验 1.16。共记录 3,034 次双发，其中 2,960 次进入完整周期分析。表 3 的 II 组包含 592 次到达计划与输入长度均独立生成的测量。
+### 4.3. Does timing remain informative after traffic changes?
 
-表 3　不同选路规则的平均离线误选代价（毫秒，越低越好）
+Experiment 1.18 independently varies whether the replicas share background arrival schedules and input length sequences, with an identical-condition control. Each host contributes 37 complete cycles covering two traffic patterns, five conditions, the two configurations from 1.16 and two placements. Of 3,034 dual dispatches, 2,960 enter complete-cycle analysis. Group II in Table 3 contains 592 measurements with independent schedules and lengths.
 
-| 选路规则 | 1.16 实验组 | 1.17 实验组 | 1.18 独立组 II |
-| --- | ---: | ---: | ---: |
+**Table 3. Mean offline regret in ms. Lower is better.**
+
+| Rule | 1.16 treatment | 1.17 treatment | 1.18 independent group II |
+|---|---:|---:|---:|
 | Count | 160.60 | 151.48 | 131.42 |
 | Reverse Count | 89.87 | 73.36 | 128.57 |
 | FullToken | 138.53 | 125.42 | 115.75 |
 | Ahead | 145.34 | 135.52 | 122.15 |
 | Through | 103.49 | 89.67 | 93.60 |
-| 最近回包 | 48.75 | 43.08 | 58.94 |
+| LastReturn | 48.75 | 43.08 | 58.94 |
 
-在 II 组，两侧计数不同的 510 次测量中，请求较多一侧平均仅快 3.30 毫秒。按实验预设的比较，Through 比 Reverse Count 的平均误选代价低 34.97 毫秒，97.5% 置信区间为 [1.97, 70.95] 毫秒。再计算 Through 减 Reverse Count 的代价差，II 组比共享到达计划与长度的组低 30.42 毫秒，差值的 97.5% 区间为 [−71.38, 8.15] 毫秒。该区间跨过零，尚不能将两次实验的排序变化单独归因于流量独立性。
+In the 510 unequal-count measurements in II, the side with more requests was only 3.30 ms faster on average. In a planned comparison, Through reduced mean regret versus Reverse Count by 34.97 ms, with a 97.5% confidence interval of [1.97, 70.95] ms. The Through minus Reverse Count difference was 30.42 ms lower in II than under shared schedules and lengths, with a 97.5% interval of [−71.38, 8.15] ms. This interval includes zero, leaving the role of traffic independence in the ranking change uncertain.
 
-最近回包规则源自对实验 1.17 的事后观察，未列入实验 1.18 的两项预设主检验。在 II 组，它相对 Through 平均减少 34.66 毫秒的误选代价，降幅为 37.03%。以主机为层、完整周期为单位重采样，探索性 97.5% 区间为 [1.86, 64.71] 毫秒。即便只看两侧计数相同的 82 次测量，最近回包规则的平均代价仍为 46.44 毫秒，Through 为 97.20 毫秒。该子组较小，仅用于判断计数相等时是否还存在可供区分的信号。
+LastReturn arose from a retrospective observation in 1.17, outside the two prespecified primary tests of 1.18. In II it reduced mean regret versus Through by 34.66 ms (37.03%). Resampling complete cycles within host gave an exploratory 97.5% interval of [1.86, 64.71] ms. Even among 82 equal-count observations, LastReturn averaged 46.44 ms versus 97.20 ms for Through. This small subgroup only checks whether timing can still distinguish equal counts.
 
-在 II 组中，按稳定到达和突发到达分别计算，最近回包规则相对 Through 的平均代价降低 21.24 和 48.07 毫秒。按主机 A、B 拆分，降幅分别为 22.58 和 46.74 毫秒。各子组都来自同一批周期，不能当作独立重复实验。表 3 中实验 1.16 的时间规则结果也来自回溯分析。
+In II the respective reductions for steady and bursty traffic were 21.24 and 48.07 ms, and those for hosts A and B were 22.58 and 46.74 ms. These subgroups share cycles and cannot serve as independent replications. The 1.16 timing result in Table 3 was also retrospective.
 
-### 4.4　延迟差主要出现在哪个阶段
+### 4.4. Where does the latency difference arise?
 
-为定位时间规则区分出的延迟差，我们在选路完成后读取服务端调度记录。以四个张量并行进程记录目标批次时的时间戳中位数为界，将 TTFT 分为从客户端派发到该记录点的时间，以及从该记录点到客户端收到首词元的时间。两个阶段均按未选侧减去选中侧计算，保留选错时的负差值。
+After routing, we read server scheduling records. We split TTFT at the median target batch timestamp across the four tensor-parallel processes. The first part covers dispatch to that record and the second covers the record to client receipt. For both, subtract chosen from unchosen time, retaining negative differences for mistakes.
 
-在 II 组的 592 次测量中，最近回包规则选中的副本平均早 142.10 毫秒返回首词元。其中，调度记录点之前的平均差为 138.90 毫秒，此后为 3.20 毫秒。这里比较的是同一次双发的两个副本。表 3 则比较两种策略相对当次较快副本的损失。
+Across the 592 observations in II, the replica chosen by LastReturn returned its first token 142.10 ms earlier on average. Of that difference, 138.90 ms preceded the scheduling record and 3.20 ms followed it. This compares replicas within a dual dispatch. Table 3 compares rules using regret relative to the faster replica.
 
-服务端记录发生在调度器生成批次计划之后，无法精确标定 GPU 开始或结束执行的时刻。上述分解将主要差异定位在目标批次被记录之前，仍无法区分当前批次的剩余时间、前序批次排队和客户端传输等因素。
+The server records a batch after the scheduler prepares its plan. That timestamp cannot precisely locate GPU execution boundaries. Most of the difference precedes the target batch record, but this decomposition cannot separate residual execution time, queueing behind earlier batches and client transport.
 
-## 5　基于客户端事件估计剩余时间
+## 5. Estimating remaining time from client events
 
-### 5.1　区分当前批次与等待队列
+### 5.1. Separating the active batch from the queue
 
-第 3 节表明，后续请求可能改变目标批次的大小。第 4 节进一步表明，动态条件下，目标批次开始前的时间差尤其重要。RBR 将问题分成两步，先推断哪些请求已在执行，再估计它们还要占用副本多久。评分只使用决策时已知的输入长度、预热命中长度、组批限制，以及截至该时刻的客户端派发与首词元返回事件。之后到达的请求和服务端记录只用于评价与诊断。
+Section 3 shows how later requests change target batch size. Section 4 shows the importance of time before that batch under dynamic arrivals. RBR first infers which requests are running, then estimates their remaining service time. Scoring uses only known lengths, warmed hits, batching limits and client dispatch and first-token events available at the decision. Later arrivals and server records enter only evaluation and diagnostics.
 
-设决策时刻为 t。对每个副本，取最近一次首词元返回时刻与最早一条未返回请求的发送时刻中较晚者，记为 b。如果此前尚无返回，则直接使用后者。这个下界避免将副本空闲的时间算作执行进度。对截至 b 已经发出且在 t 仍未返回的请求，按照 LPM 排序，命中相同时保持发送顺序。按副本的数量上限和严格词元预算构造第一批，作为对当前批次的估计。若无未返回请求，剩余时间记为零。
+Let t be decision time. For each replica, define b as the later of the most recent first-token receipt and the earliest dispatch among outstanding requests. Without prior receipts, use the earliest outstanding dispatch. This bound prevents idle time from counting as progress. Among requests dispatched by b and still outstanding at t, sort by LPM with dispatch order breaking ties. Pack the first batch under the request cap and strict token budget to estimate the active batch. With no outstanding requests, set remaining time to zero.
 
-### 5.2　估计一次组批的耗时
+### 5.2. Batch duration
 
-设 U 为一批请求的待算词元数之和，A 为第 2.2 节定义的注意力配对数之和。我们用实验 1.17 的 15,888 次非对照双发拟合耗时模型。对每侧按首词元返回时刻排序，将距组内首次返回不超过 5 毫秒的记录合并。用组内最后一次返回作为结束时刻，用上一组结束和本组最早发送两者中的较晚时刻作为起点。首组只使用最早发送时刻。
+Let U be total uncached tokens in a batch and A the sum of attention pairs defined in Section 2.2. Fit duration on 15,888 treatment dual dispatches from 1.17. Within each replica, sort first-token receipts and group records within 5 ms of the first receipt in their group. Use the last receipt as the end and the later of the previous group end and this group's earliest dispatch as the start. The first group uses only its earliest dispatch.
 
-共得到 102,732 个近似批次。非负最小二乘拟合得到的耗时为 C = 5.1793 + 36.4598 × U / 1,024 + 0.8092 × A / 1,024²，单位为毫秒。系数在此取四位小数。拟合样本的平均绝对误差为 8.12 毫秒。回包分组可能拆散或合并真实批次，这个误差只反映对客户端时间间隔的拟合程度。
+This gives 102,732 approximate batches. Nonnegative least squares yields the duration in milliseconds, with coefficients rounded to four decimal places.
 
-### 5.3　从剩余时间到选路评分
+**C = 5.1793 + 36.4598 × U / 1,024 + 0.8092 × A / 1,024²**
 
-对推断出的当前批次，剩余时间为 R = max(0, C − (t − b))。从未返回集合中移除这一批，再插入目标请求，重新组批直至目标所在批次。记目标之前各完整批次的估计耗时之和为 Q，目标整批耗时为 B，仅计算目标自身的耗时为 T。选择下式得分较低的副本。
+Mean absolute error on the fitting sample is 8.12 ms. Grouping responses can split or merge real batches. This error measures fit to client intervals only.
 
-S = R + T + λ(Q + B − T)，其中 0 ≤ λ ≤ 1。
+### 5.3. Routing score
 
-这里的 λ 只调节后续排队与同批其他请求的权重。λ = 1 时完整计入预计工作量。λ = 0 时只保留当前批次剩余时间与目标自身耗时。实验 1.16 和 1.18 中目标在两侧的输入和命中相同，T 在比较时抵消，故简化版可直接比较 R。两侧命中不同时，这两种写法需要分别验证。
+For the inferred batch set R = max(0, C − (t − b)). Remove that batch from outstanding requests, insert the target and repack through its batch. Let Q sum estimated durations of full batches ahead of the target, B be the duration of the target's entire batch and T the duration of the target alone. Choose the replica with the lower score.
 
-在实验 1.17 上以 0.05 为步长搜索 λ，平均误选代价在 0.35 处最低。我们将此值固定为折扣版的权重，同时保留两个端点作为对照。评分用于判断副本顺序，未经端到端延迟校准。引言中的例子取自实验 1.18，较长的回包间隔仅抵消了 H 侧较高耗时的一部分。
+**S = R + T + λ(Q + B − T)**, with 0 ≤ λ ≤ 1.
 
-## 6　历史回放与误选分析
+The weight λ affects only subsequent queueing and other requests in the target batch. At λ = 1 all estimated work counts. At λ = 0 only remaining active time and target cost remain. In 1.16 and 1.18 the target has identical length and hits across replicas. T cancels and the simplified rule can compare R directly. Unequal hits require separate validation of these forms.
 
-### 6.1　扣除已过时间有多大作用
+A search on 1.17 in steps of 0.05 minimized average regret at λ = 0.35. We fixed this value for discounted RBR and kept both endpoints as controls. This score ranks replicas without calibrating end-to-end latency. In the opening example from 1.18, H's longer response gap offset only part of its greater batch duration.
 
-我们对实验 1.16 的 2,408 次实验双发及实验 1.18 独立组 II 的 592 次双发逐次评分，再读取两侧实测延迟。线性组合基线将 Through 每 1,024 个词元折为 10.5 毫秒，再减去最近回包间隔，系数同样由实验 1.17 选定。另设两项对照，一项将全部未返回请求重新组批并套用耗时模型，另一项分离当前批次但计入其全部耗时。
+## 6. Historical replay and errors
 
-表 4　相同历史记录上不同评分方法的平均误选代价（毫秒）
+### 6.1. How much does subtracting elapsed time help?
 
-| 评分方法 | 1.16 实验组 | 1.18 独立组 II |
-| --- | ---: | ---: |
+We scored each of the 2,408 treatment dual dispatches from 1.16 and the 592 in group II of 1.18 before reading either measured delay. A linear baseline converts Through at 10.5 ms per 1,024 tokens and subtracts the latest response gap, with the coefficient also chosen on 1.17. One control rebatches every outstanding request with the duration model. Another separates the active batch but charges its full duration.
+
+**Table 4. Mean regret on the same historical records in ms**
+
+| Score | 1.16 treatment | 1.18 independent group II |
+|---|---:|---:|
 | Through | 103.49 | 93.60 |
-| 最近回包 | 48.75 | 58.94 |
-| 工作量与回包间隔线性组合 | 45.67 | 54.89 |
-| 全部重新组批 | 105.11 | 95.99 |
-| 分离当前批次但不扣已过时间 | 94.59 | 91.42 |
-| RBR 完整版（λ = 1） | 37.71 | 36.53 |
-| RBR 简化版（λ = 0） | 17.87 | 21.74 |
-| RBR 折扣版（λ = 0.35） | 20.69 | 19.95 |
+| LastReturn | 48.75 | 58.94 |
+| Linear combination of work and response gap | 45.67 | 54.89 |
+| Rebatch all requests | 105.11 | 95.99 |
+| Separate the active batch without subtracting elapsed time | 94.59 | 91.42 |
+| Full RBR (λ = 1) | 37.71 | 36.53 |
+| Simplified RBR (λ = 0) | 17.87 | 21.74 |
+| Discounted RBR (λ = 0.35) | 20.69 | 19.95 |
 
-相对于最近回包，简化版在两组分别减少 30.88 和 37.21 毫秒的平均误选代价，97.5% 区间分别为 [23.91, 38.10] 和 [15.21, 63.02] 毫秒。将当前批次的全部耗时改为剩余耗时，保留其余后续工作量不变，II 组代价从 91.42 降至 36.53 毫秒。仅识别当前批次而忽略执行进度，会高估尚待完成的工作量。
+Relative to LastReturn, simplified RBR reduced mean regret by 30.88 and 37.21 ms, with 97.5% intervals of [23.91, 38.10] and [15.21, 63.02] ms. Replacing total active batch duration with residual time while retaining all subsequent work lowered regret in II from 91.42 to 36.53 ms. Recognizing the active batch without accounting for progress overstates remaining work.
 
-折扣版在 II 组将最近回包的选对比例从 73.14% 提高至 83.28%。但以简化版减折扣版计算，实验 1.16 的代价差为 −2.82 毫秒，区间为 [−5.69, −0.17]，II 组为 +1.79 毫秒，区间为 [−3.01, 6.75]。两个数据集上排序不同，现有证据不足以认定固定折扣优于简化版。
+Discounted RBR raised the correct-choice rate in II from 73.14% under LastReturn to 83.28%. Simplified minus discounted regret was −2.82 ms in 1.16, interval [−5.69, −0.17], and +1.79 ms in II, interval [−3.01, 6.75]. The ordering differs by dataset. Evidence for a fixed discount over the simplified rule is insufficient.
 
-以上区间按主机分层，分别以 602 个完整区组和 74 个完整周期为单位，配对重采样 5,000 次。差值均在舍入前计算。两组数据在方法设计期间均已查阅，这些比较属于探索性回放，未作多重比较校正。II 组的独立性指两侧背景流量的生成方式。
+Intervals use 5,000 paired resamples within host over 602 complete blocks and 74 complete cycles respectively. Differences precede rounding. Both datasets informed design, so these exploratory replays carry no multiple-comparison adjustment. Independence in II describes how the two background streams were generated.
 
-### 6.2　目标错过下一批时，优势为何消失
+### 6.2. Why does the advantage disappear when the target misses the next batch?
 
-我们用调度记录检查代理量。仅当四个张量并行进程对决策时刻前后的批次边界判断一致、且相关时间顺序有效时，才纳入诊断。II 组共 1,184 个副本侧观测，其中 1,181 个可判定。估计的当前批次与决策前最后一条批次记录的成员集合在 1,125 个观测中完全相同，占 95.26%。这一指标衡量与调度记录的一致性，不能确认实际 GPU 执行状态。
+We checked proxies against scheduling records only where all four tensor-parallel processes agreed on batch boundaries around the decision and timestamps were ordered correctly. In II, 1,181 of 1,184 replica observations were classifiable. Estimated active batch membership exactly matched the last pre-decision scheduling record in 1,125 cases (95.26%). This measures agreement with scheduling records. Actual GPU execution remains unobserved.
 
-将决策后首次记录的批次定义为下一批。若目标在至少一侧晚于该批才被调度，则将该次双发归为错过下一批。共有 3 次双发无法判定，保留在表 4 的总体分析中。表 5 末两行将 41 次错过下一批的双发按事后可见的发送和入批顺序拆分。
+Define the next batch as the first one recorded after the decision. A dual dispatch misses it if the target is scheduled later on either replica. Three unclassifiable dispatches remain in Table 4. The final two rows of Table 5 subdivide the 41 misses using observed send and admission order.
 
-表 5　按目标实际入批情况分组的平均误选代价（毫秒）
+**Table 5. Mean regret by observed admission in ms**
 
-| 入批情况 | 双发数 | 最近回包 | 简化版 | 折扣版 |
-| --- | ---: | ---: | ---: | ---: |
-| 两侧均进入下一批 | 548 | 57.99 | 14.11 | 12.72 |
-| 至少一侧错过下一批 | 41 | 76.00 | 125.29 | 118.12 |
-| 其中有后发高命中请求先入批 | 14 | 110.89 | 104.28 | 83.30 |
-| 其中未观察到该现象 | 27 | 57.91 | 136.18 | 136.18 |
+| Admission | Dual dispatches | LastReturn | Simplified | Discounted |
+|---|---:|---:|---:|---:|
+| Both enter the next batch | 548 | 57.99 | 14.11 | 12.72 |
+| At least one misses | 41 | 76.00 | 125.29 | 118.12 |
+| Of those, a later higher-hit request enters first | 14 | 110.89 | 104.28 | 83.30 |
+| Of those, no such event observed | 27 | 57.91 | 136.18 | 136.18 |
 
-以副本为单位，41 次双发中有 43 侧各错过一批。其间，14 侧出现客户端晚于目标发出、命中前缀更长的背景请求先入批。若从已记录的批次中移除这些请求，按数量与词元预算静态检查，14 侧都能放下目标。另有 22 侧没有后发请求先入批，剩余容量不足。最后 7 侧按静态容量仍可容纳目标，实际却未入批。
+Across the 41 dual dispatches, 43 replica sides each missed one batch. On 14 sides a later-sent background request with a longer cached prefix entered first. Removing those requests from the recorded batch would have left room for the target under static count and token checks on all 14 sides. Another 22 sides lacked capacity without later requests entering first. The remaining 7 had enough static capacity yet did not admit the target.
 
-从决策时的预测看，Q 大于零表示模型预计目标之前至少还有一整批。实际错过下一批的 43 侧中，只有 4 侧满足这一条件。其余 39 侧均被预测为可进入下一批，其中 21 侧连当前批次的成员集合也推断正确。可见，识别当前批次并不足以预测下一批的组成。
+A decision-time Q above zero predicts at least one whole batch ahead of the target. Only 4 of the 43 misses met this condition. For the remaining 39, the model predicted admission, including 21 where it correctly inferred active batch membership. Identifying the active batch does not suffice to predict the next one.
 
-折扣版相对于最近回包的额外损失集中在未观察到后发高命中请求先入批的 27 次双发中。单独识别后发请求无法覆盖这组误选。客户端发送先后不能确定服务端接收顺序，静态移除请求也无法重现调度过程。上述分组仅用于提出机制假设，不能在决策时用作选路条件。
+Discounted RBR's excess loss relative to LastReturn concentrated in the 27 cases without observed overtaking by a later higher-hit request. Detecting later arrivals alone cannot cover them. Client send order does not guarantee server receipt order. Removing requests statically cannot reproduce scheduling. These retrospective groups suggest hypotheses and are unavailable as live routing conditions.
 
-### 6.3　回包延迟和观测不全
+### 6.3. Delayed and incomplete observations
 
-我们保持实测结果不变，仅改变评分器可见的事件。将全部回包时间推迟 20 毫秒，同时隐藏推迟后超出决策时刻的回包，II 组折扣版的平均代价从 19.95 升至 41.64 毫秒。若独立地以 50% 的概率隐藏每条历史请求，重复十次，折扣版、简化版和线性组合的平均代价分别为 68.84、67.55 和 67.39 毫秒。路由器只能观察部分流量时，完整事件记录下的优势可能消失。
+We kept measured outcomes fixed while changing event visibility. Delaying every receipt by 20 ms and hiding those moved beyond the decision raised mean discounted regret in II from 19.95 to 41.64 ms. Independently hiding each historical request with 50% probability over ten repetitions gave mean regret of 68.84, 67.55 and 67.39 ms for discounted RBR, simplified RBR and the linear baseline respectively. Partial traffic visibility can erase the advantage seen with complete records.
 
-## 7　局限与验证方向
+## 7. Limitations and directions for validation
 
-固定队列实验说明组批边界确实能改变较快副本的方向。动态实验却显示，完整计入后续工作量可能降低选路准确性。这两项结果可以同时成立。固定队列中，调度器可见的请求集合已知。动态系统中，先前推断错误的批次和此后新到达的请求都会改变目标批次。此时增加预测范围也会引入更多误差。
+Batch boundaries can reverse the faster replica in fixed queues. In dynamic traffic, fully counting subsequent work can reduce accuracy. Fixed queues expose a known request set to the scheduler. In dynamic systems both errors in earlier batch inference and future arrivals change the target batch. A longer prediction horizon can compound error.
 
-接下来的受控实验应把执行进度和缓存收益分开。实验 1.20 可固定排队条件，改变目标相对长短批次的到达时刻，使回包间隔与估计剩余时间给出相反选择。实验 1.21 可逐级增加等待更久一侧的目标命中量，寻找缓存复用足以抵消额外等待的条件。两项实验均需用实际调度记录核验操纵是否成立。
+Future controlled tests should separate progress and reuse. Experiment 1.20 could fix queueing conditions and vary target phase against short and long batches so that the response gap and estimated residual time favor opposite replicas. Experiment 1.21 could increase target hits incrementally on the side with longer waits until reuse offsets the delay. Scheduling records should verify both manipulations.
 
-针对错过下一批的情形，后续实验还需分别控制已排队的工作量、后发高命中请求和目标到达调度器的时刻。只有在预计下一批可容纳目标时，才有必要进一步估计意外错过该批的风险，以免重复计入已知排队时间。是否引入该修正，应在固定评分规则后用新流量检验。
+For missed admissions, control queued work, later high-hit arrivals and when the target reaches the scheduler separately. Estimate unexpected miss risk only if the next batch is predicted to have room. Otherwise the adjustment could count known waiting twice. Fix the score before testing any correction on fresh traffic.
 
-当前实验采用合成前缀、固定 LPM、单词元生成和关闭重叠的预填充配置。在线部署中，多个路由器可能无法共享全部事件，缓存命中也需要实时估计。双发使两侧都处理目标请求，无法观察连续单发决策如何改变后续队列与缓存。因而，离线误选代价的降幅不能换算为线上首词元延迟或其第 99 百分位数的降幅。
+These experiments use synthetic prefixes, fixed LPM, single-token generation and prefill without overlap. Deployed routers may lack shared events and must estimate reuse in real time. Dual dispatch processes the target on both replicas and cannot capture how successive single choices reshape queues and caches. Offline regret reductions cannot be converted to reductions in online mean TTFT or its 99th percentile.
 
-## 8　结论
+## 8. Conclusion
 
-相同的请求集合可因同优先级请求的排列与批次预算不同而产生相反的副本排序。在动态双发回放中，从客户端事件估计当前批次的剩余时间，在两组数据上均比单看最近回包间隔减少了平均误选代价。收益主要来自两侧目标均能进入下一批的情形。当至少一侧错过下一批，简化版与折扣版的平均代价均高于最近回包规则。如何在派发前识别这类请求，是决定后续工作量应占多大权重的关键。
+Ordering equal-priority requests and changing the batch budget can reverse replica rankings for an identical request set. Estimating remaining active batch time from client events reduced mean regret relative to the latest response gap alone in two dynamic replays. Most gains came when the target could enter the next batch on both sides. When at least one side missed, both simplified and discounted RBR had higher mean regret than LastReturn. Identifying these requests before dispatch is central to deciding how much weight subsequent work should receive.
 
 [^1]: Lianmin Zheng et al., “[SGLang: Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104),” arXiv:2312.07104, abstract.
 [^2]: Gregory Dexter et al., “[LLM Query Scheduling with Prefix Reuse and Latency Constraints](https://arxiv.org/abs/2502.04677),” NeurIPS 38 (2025), abstract.

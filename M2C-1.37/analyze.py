@@ -1,4 +1,4 @@
-"""离线探索。每条记录对应一个已观察的局部状态，所有规则投影都固定原轨迹。"""
+"""One row per observed state. Project all policies onto the original trajectory."""
 from collections import defaultdict, Counter
 from statistics import fmean,median
 from random import Random

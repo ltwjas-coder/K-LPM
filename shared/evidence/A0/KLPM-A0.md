@@ -1,96 +1,92 @@
-# KLPM A0　执行进度与缓存感知路由的下一步
+# A0 · Using execution progress in cache-aware routing
 
-2026-12-24　算法路线与机制路线共享记录
+24 December 2026 · Historical replay and proposed experiments
 
-**状态**　A0 已在两份 1.37 原始归档上完成离线复算。1.38 方案保持不变，本记录未读取 1.38 实测结果。A1 是待测算法。M1–M4 按机制路线原计划推进。
+A0 replays both 1.37 archives. It uses no 1.38 outcomes. The proposed A1 rule requires no fitted parameters. Keep the Bayesian parameters fixed and establish progress feedback before estimating remaining work. New policies must run on the queues and caches they create. Historical logs only measure opportunities to change a decision.
 
-## 1　下一步决策
+## Replay population
 
-优先测试一条不依赖新拟合参数的规则。队列不等时始终选在途数较少侧。平局时以 Shortest 本来会选的一侧为基准，仅在另一侧缓存命中估计、未见首 token 的在途数两项都不差，且至少一项更好时改派。先把进度信号接通，再判断是否有必要估计剩余工作量。冻结已有贝叶斯参数。
+Use verified slot02 data from 1.37B on both hosts at 70% calibrated load. Each host has 20 repeats, three scenarios and three policies. Each policy has 120 trials. Score scheduled arrivals in [30, 120) seconds, retaining warm-up requests in flight. Replay completion feedback before each decision and verify counts, timing and Shortest choices.
 
-主要风险是某一策略改变了后续到达时刻所见的状态。新策略必须在自己形成的队列和缓存上验证。旧日志只能给出触发范围，无法估计新策略全程的平均 TTFT。
+Each policy supplies 62,388 states. Applying alternative rules leaves each original trajectory intact. The proxy `first < cut` assumes that receipt was visible before dispatch. The original program logged first-token time only at response completion. That field was unavailable for the live decision.
 
-## 2　复算依据
+### Rotation and progress depend on the trajectory
 
-使用原报告已通过核验的 1.37B 两机 slot02，标定负载 70%。每机 20 个重复、三场景、三种策略，各策略 120 轮。只计计划到达时间位于第 30 秒至第 120 秒之前的请求。预热请求仍可构成计分窗口初期的在途状态。按 feedback 恢复每次决策前已登记完成的事件，核对在途计数、时序和 Shortest 选边。
+Restrict to one request per replica and exactly one first token received. These shares show how often the rule points to the replica that returned a token. They do not estimate which side has lower TTFT.
 
-每种策略有 62,388 个计分状态。每个状态仅对应实际策略的一次决策，以下反复套用的规则不改变日志。以 first < cut 作为在派发前已收到首 token 的代理。旧程序在整个响应结束后才把 first 交给路由记录，实际在线决策无法直接读取这一标记。
-
-### 轮换和执行进度的关联依赖于轨迹
-
-限制为两个副本各有 1 条在途请求，且恰好一侧已返回首 token。对每个策略自己的历史状态重新套用相同规则。下表统计规则指向已返回首 token 一侧的比例，不能解读为较低 TTFT 的胜率。
-
-| 历史状态来自 | 满足条件的状态 | 按当前请求序号奇偶 | 按较早派发的在途请求 |
+| Original policy | Eligible states | Arrival parity | Earlier dispatch |
 |---|---:|---:|---:|
-| Shortest | 2,170 | 2,012 / 2,170，92.72% | 2,126 / 2,170，97.97% |
-| Split | 1,938 | 1,363 / 1,938，70.33% | 1,913 / 1,938，98.71% |
-| Guarded Bayesian | 1,887 | 898 / 1,887，47.59% | 1,848 / 1,887，97.93% |
+| Shortest | 2,170 | 2,012 / 2,170 (92.72%) | 2,126 / 2,170 (97.97%) |
+| Split | 1,938 | 1,363 / 1,938 (70.33%) | 1,913 / 1,938 (98.71%) |
+| Guarded Bayesian | 1,887 | 898 / 1,887 (47.59%) | 1,848 / 1,887 (97.93%) |
 
-派发早晚按既有请求的路由决策时间 cut 排序。三类轨迹的状态组成不同。这提示序号奇偶与进度的相关性可能依赖历史选边。较早派发作为低成本代理的对照交给 M2B。A 系列不重复跑该对照。
+Order prior requests by decision time `cut`. State composition depends on routing history. M2B evaluates earlier dispatch as a low-cost proxy.
 
-### 缓存收益和进度的冲突
+### Conflicts between hits and progress
 
-- 在 Shortest 的 62,388 个状态上套用 short_split，结果复现 9,351 次潜在改派。其中 4,913 次两侧预测命中量相同，占 52.54%。
-- 上述 2,170 个恰好一侧已返回首 token 的状态中，旧平局评分会在 390 次改派中指向预计命中更多的副本。其中 363 次会离开已返回首 token 的一侧，27 次相反。363 / 390 为 93.08%，与基准选中已返回侧的 92.72% 接近。这反映冲突数量，不能据此说缓存选择更容易出错。
-- 在全部非空平局中，若只因另一侧预计缓存命中更多而改派，相对 Shortest 有 2,992 次机会，其中 1,277 次会去往未见首 token 的在途请求更多的一侧，占 42.68%。主机 A 为 607 / 1,402，主机 B 为 670 / 1,590。
-- 假设首 token 额外延迟 10 或 50 ms 才能被路由器观察到，冲突数依次变为 1,247 和 1,096。这里只调整首 token 可见性，沿用原有完成回调顺序，不模拟调度变化。
+- On Shortest, short_split would change 9,351 choices. Predicted hits match in 4,913 (52.54%).
+- Of 2,170 states with one first token, the old score switches toward more predicted hits 390 times, away from the side that returned a token in 363 and toward it in 27. The rate 363/390 (93.08%) is close to the baseline selection rate of 92.72%. It measures conflicts, not errors.
+- In nonempty ties, favoring more predicted hits would change 2,992 Shortest decisions. In 1,277 (42.68%) it selects more requests awaiting a first token, 607/1,402 on host A and 670/1,590 on B.
+- Delaying visibility by 10 or 50 ms leaves 1,247 or 1,096 conflicts. Completion order stays fixed and scheduling is unchanged.
 
-## 3　A1 候选规则
+## Proposed A1 rule
 
-令 n 为每侧已派发且尚未登记完成的请求数。H 是当前请求的预计可复用 token 数。P 是在途请求中尚未向路由器发布首 token 事件的数量，含等待、网络传输和正在预填充的请求。P 不能直接换算为 GPU 剩余执行时间。
+Let n count dispatched requests with no recorded completion, H the current predicted reusable tokens and P the in-flight requests without a published first token. P can include waiting, transmission and prefill. It cannot directly measure GPU time remaining.
 
-1. 若 n 不相等，选 n 较小侧。
-2. 若 n 相等，令 b 为 Shortest 的序号奇偶选侧，c 为另一侧。若 Hc ≥ Hb、Pc ≤ Pb，且至少一项严格更好，改选 c。其余情况保留 b。
-3. 每次派发立即计入 n 和 P。首 token 事件发布后只减少 P，完成后再减少 n 并更新缓存目录。无首 token 就失败的请求须同时清除两项。按请求 ID 去重，任何请求只结束一次。
-4. 双空闲时 P 均为 0，自然优先选择高命中侧。非空平局下，如果两项指标冲突，规则保留基准选择，即使基准本身也可能较忙。没有进度采集能力或事件链路异常时回退到 Shortest，并单独计数。
+1. Prefer smaller n.
+2. On a tie let b be the Shortest parity choice and c the opposite side. Choose c only if Hc ≥ Hb and Pc ≤ Pb with at least one strict improvement. Otherwise retain b.
+3. Increment n and P on dispatch. Decrement P on first-token publication, then n on completion. Update the directory on success. If a request fails before first token, remove both counts. Deduplicate by request ID and finish once.
+4. Both idle implies P = 0 on both sides and favors hits. In a nonempty tie, conflict preserves the baseline even if it is busier. Fall back to Shortest and count fallbacks when progress is unavailable or faulty.
 
-### 在 Shortest 历史状态上的触发范围
+### Changes on Shortest states
 
-| 场景 | 状态数 | 双空闲缓存改派 | 非空缓存改派且 P 不增 | 命中相同且 P 减少 | 合计 |
+| Scenario | States | Idle hit gain | Busy hit gain without higher P | Equal hits, lower P | Total |
 |---|---:|---:|---:|---:|---:|
-| 泊松定长 | 20,791 | 362 | 576 | 381 | 1,319 |
-| 泊松变长 | 20,791 | 620 | 548 | 346 | 1,514 |
-| 突发变长 | 20,806 | 467 | 591 | 761 | 1,819 |
-| 合计 | 62,388 | 1,449 | 1,715 | 1,488 | 4,652 |
+| Fixed-length Poisson | 20,791 | 362 | 576 | 381 | 1,319 |
+| Mixed-length Poisson | 20,791 | 620 | 548 | 346 | 1,514 |
+| Bursty mixed lengths | 20,806 | 467 | 591 | 761 | 1,819 |
+| Total | 62,388 | 1,449 | 1,715 | 1,488 | 4,652 |
 
-A1 在原状态上的改派比例为 7.46%。若 M1 的 H-only 采用完全相同的缓存目录和轮换兜底，A1 与它在 2,765 个状态上选择不同，包含 1,277 次阻止缓存改派和 1,488 次同命中进度改派。比例变化不代表性能变化。建议在 A1 正式试跑时跟踪这两类决策在新轨迹上的覆盖，以及连续改派和在途不均衡的变化。单次干预的因果作用由 M3 验证。
+A1 changes 7.46% of decisions. With identical directory and tie handling, it differs from M1 H-only in 2,765 states, comprising 1,277 vetoes and 1,488 progress switches. Track both categories, consecutive switches and queue imbalance on new trajectories. M3 isolates one intervention.
 
-### 接入要求
+### Integration
 
-1.38 的 run.send 已有首 token 回调接口，traffic.benchmark 当前只登记完成事件。A1 在所有比较臂启用相同的客户端事件采集。保留首 token 原始接收时间、事件发布时间、单调事件序号、路由快照序号、请求 ID 和选边。将首 token 与完成事件在锁内排序。仅消费决策截点前已经发布的事件，不能把响应结束后补写的时间戳当作在线信号。区分真实零事件和采集故障。
+Version 1.38 exposes a first-token callback in `run.send` but `traffic.benchmark` registers completions only. Keep the original package intact. In a separate version, instrument every arm identically. Record raw receipt and publication times, monotonic event and snapshot sequence numbers, request ID and side. Order first-token and completion events under a lock. Consume only published events before the cutoff. Distinguish no events from collection failures. Check neighboring callbacks between decisions, failures, concurrent and delayed publication, and reset. Report callback overhead, publication delay and routing time per arm.
 
-保留 1.38 的原始启动包及事件口径。A1 在独立版本里增加回调。验证首 token 和完成落在同一决策间隙、请求失败、并发发布、延迟发布和清理后重新开始等边界。对所有比较臂报告回调开销、发布延迟和路由耗时。
+## Shared evidence and next steps
 
-## 4　共享数据与下一步分工
+| Stage | Question and boundary |
+|---|---|
+| 1.38 | Preserve four policies and seeds. Check short_split against shortest on mean, P99 and stability. Include it as a strong control if it passes |
+| A0 | Development replay only. The same script accepts two complete, failure-free 1.38 archives |
+| M1 | Use H-only, W-only and H+W to select controls. Verify idle handling, ties and directory while preserving the design |
+| A1 | Screen only the progress rule on development seeds. Share concurrent controls only when overhead, pairing and order remain balanced |
+| M2A / M2B | Reuse evidence about progress and proxy reliability without repeating background, rotation, random, age and work controls |
+| A2 | If needed, estimate conditional additional wait and use a conservative lower benefit bound. Require two-sided observations and fall back in sparse states |
+| M3 / M4 | Share feedback trajectories and workload splits. Keep causal tests and generalization separate from independent validation |
+| A3 | Freeze code, parameters, controls and metrics. Use unseen seeds and held-out trajectories without prior inspection |
 
-| 阶段 | 算法路线负责 | 共享及禁止混用 |
-|---|---|---|
-| 1.38 | 等正式结果，确认 short_split 相对 shortest 的平均延迟、P99 和稳定性 | 不改四策略与随机种子。若 short_split 达标，将它纳入后续强对照 |
-| A0 | 已完成历史状态复算，提供候选规则和可复核计数 | 仅供开发。可用相同脚本读取完成且无失败的 1.38 两份归档 |
-| M1 | 复用 H-only、W-only、H+W 结果筛选对照 | 核对空闲处理、同分规则、缓存目录和实现。若矩阵已冻结，保留原设计 |
-| A1 | 只新增上述进度约束规则，先用开发种子小规模在线筛选 | 若采集尚未冻结且事件开销、配对与顺序平衡均能保持，可协调共享同批对照。否则只补必要的同期配对，不重跑完整消融 |
-| M2A / M2B | 使用已有进度偏差与代理可靠性结论 | 不重复控制背景请求或比较纯轮换、随机、先到和工作量规则 |
-| A2 | 若缺少对冲突状态的判断，估计当前请求额外等待的条件分布，以保守收益下界决定改派 | 只在有双侧观测支持的范围内校准。历史单发未选侧没有真实标签。样本稀少时回退，不用首 token 时间直接充当剩余工作量 |
-| M3 / M4 | 共享反馈轨迹和真实负载划分，必要时在同批运行加入已冻结 A 策略 | 因果干预和机制泛化由 M 负责。用于开发的轨迹不得作为 A 最终独立验证 |
-| A3 | 冻结代码、参数、比较对象和指标后独立在线验证 | 使用未参与调参或方案筛选的新随机种子和留出轨迹。共享划分清单，完成前不查看留出结果 |
+The proposed primary comparison is overall mean TTFT against Shortest. Also test the strongest available control. Pair by host and repeat, resample complete blocks within host and predefine the multiplicity family. Retain the 1.38 criteria of a 2% P99 noninferiority margin, at most 1% throughput loss, no decrease in 2 s SLO attainment and zero scoring failures. Local improvements cannot establish system benefit when a primary or quality criterion fails. Confirm scenario-specific benefits independently.
 
-**建议的通过条件**　首要比较为新算法对 Shortest 的全流量平均 TTFT，同时检查最强可用基线。按主机和重复号配对，在主机内对完整重复块重采样，提前固定需要校正的比较集合。延续 1.38 对每轮 P99 的 2% 非劣容限、吞吐下降不超过 1%、2 秒 SLO 达标率不下降以及零计分失败的要求。预设主比较或运行质量未通过时，不根据局部改派收益宣称全局性能优势。若新策略只在少数场景有利，应把适用条件留给新的独立验证。
+## Reproduction
 
-## 5　复算方法
+[Read-only script](klpm_a0_progress.py) · [Stratified counts](A0_counts.csv). The standard-library script has no server connection. After verifying both private archives against their original report, place them beside the script and run
 
-本目录包含 [回放脚本](klpm_a0_progress.py) 和 [分层计数](A0_counts.csv)。使用标准库，脚本只读原始结果，不连接服务器。先用原实验的正式报告校验归档。如持有原始归档，请将两份输入和回放脚本放在同一目录，在该目录中运行以下命令。
+```powershell
+python -B ./klpm_a0_progress.py ./tie137_A_20261223_092748_summary.zip ./tie137_B_20261223_092751_summary.zip --csv ./A0_recheck.csv
+```
 
-    python -B .\klpm_a0_progress.py .\tie137_A_20261223_092748_summary.zip .\tie137_B_20261223_092751_summary.zip --csv .\A0_recheck.csv
+For a verified 1.38 pair, all requests must succeed. Investigate any failure separately.
 
-1.38 两份归档和正式核验通过后，可传入两个对应的 factor138 归档。该脚本要求两机完整且所有请求成功，若有失败需单独检查，不会静默剔除。
+```powershell
+$pair = @(Get-ChildItem -File -Filter 'factor138_*_summary.zip' | Sort-Object Name)
+if ($pair.Count -ne 2) { throw 'Need exactly two 1.38 archives' }
+python -B ./klpm_a0_progress.py $pair[0].FullName $pair[1].FullName --csv ./A0_on_138.csv
+```
 
-    $pair = @(Get-ChildItem -File -Filter 'factor138_*_summary.zip' | Sort-Object Name)
-    if ($pair.Count -ne 2) { throw 'Need exactly two 1.38 archives' }
-    python -B .\klpm_a0_progress.py $pair[0].FullName $pair[1].FullName --csv .\A0_on_138.csv
+Group by host, scenario, trajectory, repeat and assumed delay. Filter `lag_ms=0` for the main results. Never add delay scenarios. `old_move` substitutes short_split for Shortest on ties. `one_phase_parity` replays parity and `one_phase_pick` counts actual selections of the replica that returned a first token. No unchosen TTFT is estimated.
 
-A0_counts.csv 按主机、场景、策略轨迹、重复号、假设的信号延迟输出计数。复算本页主结果时仅筛选 lag_ms=0，不能把三种延迟情景相加。old_move 表示在该轨迹上用 short_split 代替 Shortest 的平局选择。one_phase_parity 是序号奇偶规则的重算值，one_phase_pick 才是该策略真实选择已返回侧的次数。全部回放都未估计未选侧的 TTFT。
-
-两份输入归档 SHA-256 如下。
-
-- A　12c6865bfd6918f8d6606fb4b5fb4aa1fc58f5c459b6005a02272937d424024b
-- B　078cf64696ea48e00958be2f1d0beacf9b63db658a00b6f19aa2a146de51cf4c
+| Input | SHA-256 |
+|---|---|
+| A | `12c6865bfd6918f8d6606fb4b5fb4aa1fc58f5c459b6005a02272937d424024b` |
+| B | `078cf64696ea48e00958be2f1d0beacf9b63db658a00b6f19aa2a146de51cf4c` |

@@ -1,12 +1,12 @@
-﻿实验 1.28  |  历史信息的自适应加权
-双机记录与预先固定的请求序列一致。
-共 12,288 次双发，288 个独立序列。有效 286 个，严格有效 282 个。
-整段切换实验为主比较。固定基线减自适应，正数表示自适应误选代价更低。
-相对平均修正降低 +7.285 ms，97.5% 区间 [+5.432, +9.087]。
-相对历史修正降低 -0.492 ms，97.5% 区间 [-2.344, +1.550]。
-未能确认自适应同时优于两条固定基线。
+Experiment 1.28 | Adaptive history weighting
+Both hosts matched the predefined request sequences.
+12,288 dual dispatches in 288 independent sequences, 286 valid and 282 strict.
+The entire switching sequence is primary. Positive fixed minus adaptive means lower adaptive regret.
+Reduction versus mean correction +7.285 ms, 97.5% interval [+5.432, +9.087].
+Reduction versus history correction -0.492 ms, 97.5% interval [-2.344, +1.550].
+Superiority over both fixed baselines was unconfirmed.
 
-场景　序列数　平均修正 / 历史修正 / 自适应 / 固定半权重（平均误选代价，ms）　平均权重
+Scenario  Sequences  Mean / History / Adaptive / Half (mean regret in ms)  Mean weight
 p50  48  39.959 / 50.998 / 39.704 / 42.070   0.023
 p65  48  38.814 / 39.084 / 37.067 / 32.988   0.155
 p75  48  36.898 / 30.819 / 33.534 / 30.688   0.311
@@ -14,11 +14,11 @@ p85  48  36.913 / 21.596 / 26.091 / 24.923   0.548
 p95  47  38.983 / 11.226 / 16.220 / 20.111   0.756
 switch  47  37.998 / 30.222 / 30.713 / 30.149   0.398
 
-切换期间不重置权重。连续三次达到指定阈值，以第三次作为确认时点。
-85% → 50%  权重降至 0.25 以下或相等  47/47 个序列在 32 次内确认。已确认序列的中位数为第 9 次。
-50% → 85%  权重升至 0.75 以上或相等  39/47 个序列在 32 次内确认。已确认序列的中位数为第 18 次。
+Keep weights across switches. Confirm on the third consecutive qualifying observation.
+85% → 50%  Weight ≤ 0.25 confirmed in 47/47 sequences within 32 observations. Median confirmation at 9.
+50% → 85%  Weight ≥ 0.75 confirmed in 39/47 sequences within 32 observations. Median confirmation at 18.
 
-每层 12 个预排序列。按主机和批次上限分成四层并等权汇总，包含冷启动。任一记录无效会剔除整个序列。
-主比较每层至少 8 个有效切换序列，按完整序列在层内配对重采样 8,000 次，两项各用 97.5% 区间。
-固定半权重、五个稳态场景、严格筛选及权重恢复只作描述。恢复时间描述权重变化，不能替代实际路由代价。
-离线回放使用已完成请求的物理副本信息。误选代价是所选副本比同次更快副本多等的首 token 时间，不能推出线上吞吐量或 P99。
+Schedule 12 sequences per stratum. Weight four host/batch-cap strata equally. Include cold starts and drop a sequence if any record is invalid.
+Require at least 8 valid switching sequences per stratum. Use 8,000 paired resamples of whole sequences within strata and two 97.5% intervals.
+Half weight, five steady states, strict filtering and weight recovery are descriptive. Recovery time does not measure regret.
+Replay uses the physical replica of completed requests. Regret is extra first-token delay relative to the faster replica on that dispatch. Online throughput and P99 cannot be inferred.

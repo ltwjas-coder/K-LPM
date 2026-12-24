@@ -10,6 +10,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+# The simulation record identifies the original experiment. The localized
+# manifest covers the English documentation and validation files.
+EDITION_SHA = "c47130fb99523332ebca795323db1cf757ce457bba2ec8de1a03e3d7d4d4467a"
 BASE_SHA = "80f80e1f4583e29b5b1a42bbc61816bf4c2792f133c6f6af4ff9fbfb35eb21f9"
 
 
@@ -20,7 +23,7 @@ def guard(event, args):
 
 def dependencies():
     index = ROOT / "A1/SHA256.txt"
-    if sha256(index.read_bytes()).hexdigest() != BASE_SHA:
+    if sha256(index.read_bytes()).hexdigest() != EDITION_SHA:
         raise ValueError("A1 manifest mismatch")
     files = ["A1/SHA256.txt"]
     for line in index.read_text(encoding="ascii").splitlines():

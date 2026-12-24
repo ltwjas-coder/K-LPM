@@ -1,4 +1,4 @@
-"""重算 1.37B 的重点分母与先导触发，不引用事件提取、统计和预测脚本。"""
+"""Check 1.37B denominators and pilot triggers independently of the other scripts."""
 import csv,json,zipfile,sys,re
 from pathlib import Path
 from collections import Counter,defaultdict

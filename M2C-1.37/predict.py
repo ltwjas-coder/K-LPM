@@ -1,4 +1,4 @@
-"""探索性诊断。仅预测真实选中侧 TTFT，不对另一侧生成标签或部署策略。"""
+"""Predict TTFT only for the selected replica. No counterfactual labels or deployment."""
 from analyze import group, rows, save, decorate, v, fmean, check
 from math import sqrt
 

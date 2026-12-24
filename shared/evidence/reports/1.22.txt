@@ -1,26 +1,26 @@
-﻿实验 1.22  分开校准背景剩余时间与目标自身成本
-A  COMPLETED  4/4 时段，3584 次双发，重试 0 次
-B  COMPLETED  4/4 时段，3584 次双发，重试 0 次
-校准严格周期 128/128，验证有效周期 192/192，严格周期 185/192。
-两类已知失效条件  旧版 23.745 → 新版 0.000 ms，差 +23.745，97.5% 区间 [+23.561, +23.906]，支持降低。
-八个新条件  旧版 2.953 → 新版 1.935 ms，差 +1.018，97.5% 区间 [+0.973, +1.061]，支持降低。
-旧版与新版均采用 R + T。误选代价越低越好，差值为旧减新。两个主比较只使用完整有效周期。
-上限 4，多命中 2048  旧版误选 191/192，新版 0/192，新版代价 0.000 ms。
-上限 8，多命中 6144  旧版误选 192/192，新版 0/192，新版代价 0.000 ms。
-全部验证条件  旧版 2.983，仅校准 R 0.983，仅校准 T 1.895，同时校准 0.990 ms。
-总工作量 5.340，LastReturn 39.555，仅缓存 36.911，另机校准 0.981 ms。
-误选代价 P95  旧 27.882，新 12.743 ms。选路变化 12.63%，背景成本回退 0.07%。
-调度等待差 MAE 17.304 → 8.753，调度后时间差 MAE 7.612 → 2.107 ms。
-完整严格周期敏感性分析  旧版 2.977，新版 0.980 ms。
-这是受控双发的离线回放，不能直接解释为线上 TTFT 或 P99 改善。
-1.22A 只用前两时段的完整严格周期。1.22B 两个主比较使用最后两时段，其他结果只作描述。
-按主机与配置分层等权，各层按周期均匀重采样 5,000 次。两个主比较共用采样索引。区间以本次校准表为条件，未计入重校准和跨天波动。
-旧版 0.35、跨主机校准和各条件分解见 summary.csv。strict 是逐次严格，strict_cycle 要求整个周期严格。
-A 时段 1  4/12288  有效 32/32，严格 32，组批偏离 0。
-A 时段 2  8/24576  有效 32/32，严格 32，组批偏离 0。
-A 时段 3  8/24576  有效 48/48，严格 46，组批偏离 2。
-A 时段 4  4/12288  有效 48/48，严格 45，组批偏离 1。
-B 时段 1  8/24576  有效 32/32，严格 32，组批偏离 0。
-B 时段 2  4/12288  有效 32/32，严格 32，组批偏离 0。
-B 时段 3  4/12288  有效 48/48，严格 48，组批偏离 0。
-B 时段 4  8/24576  有效 48/48，严格 46，组批偏离 1。
+Experiment 1.22 | Calibrating remaining background time and target cost separately
+Host A completed 4/4 periods, 3584 dual dispatches, 0 retries.
+Host B completed 4/4 periods, 3584 dual dispatches, 0 retries.
+Calibration had 128/128 strict cycles. Validation had 192/192 valid and 185/192 strict cycles.
+Two known failure conditions, old 23.745 → new 0.000 ms, reduction +23.745, 97.5% interval [+23.561, +23.906].
+Eight new conditions, old 2.953 → new 1.935 ms, reduction +1.018, 97.5% interval [+0.973, +1.061].
+Both versions use R + T. Lower regret is better. Both primary comparisons use old minus new over complete valid cycles.
+Cap 4, 2048 extra hits, old errors 191/192, new 0/192, new regret 0.000 ms.
+Cap 8, 6144 extra hits, old errors 192/192, new 0/192, new regret 0.000 ms.
+All validation conditions, old 2.983, calibrating R alone 0.983, T alone 1.895, both 0.990 ms.
+Total work 5.340, LastReturn 39.555, cache only 36.911, other-host calibration 0.981 ms.
+Regret P95 fell from 27.882 to 12.743 ms. Route changes 12.63%, background cost fallback 0.07%.
+MAE of scheduling wait differences 17.304 → 8.753 and post-scheduling differences 7.612 → 2.107 ms.
+Complete strict cycles, old 2.977, new 0.980 ms.
+Controlled replay of dual dispatches cannot directly establish online TTFT or P99 gains.
+1.22A uses complete strict cycles in the first two periods. The two 1.22B primary comparisons use the final two periods. Other results are descriptive.
+Weight host/configuration strata equally. Resample cycles uniformly within strata 5,000 times using shared indices. Intervals condition on the current calibration and exclude recalibration and day-to-day variation.
+The original summary.csv includes the 0.35 baseline, cross-host calibration and condition breakdowns. strict applies per observation, strict_cycle to the entire cycle.
+A period 1  4/12288  valid 32/32, strict 32, batch deviations 0.
+A period 2  8/24576  valid 32/32, strict 32, batch deviations 0.
+A period 3  8/24576  valid 48/48, strict 46, batch deviations 2.
+A period 4  4/12288  valid 48/48, strict 45, batch deviations 1.
+B period 1  8/24576  valid 32/32, strict 32, batch deviations 0.
+B period 2  4/12288  valid 32/32, strict 32, batch deviations 0.
+B period 3  4/12288  valid 48/48, strict 48, batch deviations 0.
+B period 4  8/24576  valid 48/48, strict 46, batch deviations 1.

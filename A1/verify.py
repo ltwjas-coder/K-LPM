@@ -29,8 +29,14 @@ SOURCES = {
 }
 
 
+# SOURCES records the historical run. Validate English files separately.
+LOCAL_CROSSCHECK = '72aaafd819723a30a392bb83ee0ba290825a1d50f514593bf2d1fccbde731727'
+REPORT_EDITIONS = {'analysis_m1.py': ('51999a5182c9814f01b8c94b78daba34476a850dc02844b7c9ab29756209b5f6', 'e7f82187a3e034cdf8048216751645e43b4e418a4a50dd04fdc239e7540a0916'), 'stats_m1.py': ('45eae5a3e170bf65cf75416dbafb7ab9fee0586e03aca799d98e094f5d985d77', '86eb7bfdf4c0447a3e3564639820d034082e6432decaba09cbf5f24a588dfbe1')}
+
 def check_inputs(full):
     for path, digest in (DEPS | SOURCES if full else DEPS).items():
+        if path == 'A0-M1/crosscheck.py':
+            digest = LOCAL_CROSSCHECK
         if sha256((ROOT / path).read_bytes()).hexdigest() != digest:
             raise ValueError("input mismatch: " + path)
     if full:
@@ -41,7 +47,12 @@ def check_inputs(full):
                         raise ValueError("frozen dependency drift: " + f)
                 if area == "M1":
                     for name in ("analysis_m1.py", "stats_m1.py", "window129.py"):
-                        if z.read(name) != (ROOT / "M1/src" / name).read_bytes():
+                        original = z.read(name)
+                        local = (ROOT / "M1/src" / name).read_bytes()
+                        if name in REPORT_EDITIONS:
+                            if (sha256(original).hexdigest(), sha256(local).hexdigest()) != REPORT_EDITIONS[name]:
+                                raise ValueError("report edition mismatch: " + name)
+                        elif original != local:
                             raise ValueError("frozen comparison code: " + name)
     for path in HERE.glob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 10))

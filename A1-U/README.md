@@ -1,77 +1,84 @@
-# A1-U ｜ 同期对照与三项平局下的工作量选择
+# A1-U and the value of pending tokens in three-way ties
 
-2026-12-24　算法线 · 本地开发版
+24 December 2026 · Offline development study
 
-**尚不能判断按 token 工作量改派能否改善全局 TTFT。** 在 1.37B 的 Shortest 轨迹上，这条规则会改变 1,893 / 62,388 次计分选边。其中 1,845 次（97.46%）选择了预计工作量较小、但未出首词元的请求平均派发更晚的一侧。这一侧可能还没有执行多久。历史记录可以核对这种冲突，无法观测另一种选择引起的排队、组批和后续缓存变化。
+On the Shortest trace in 1.37B, using pending token volume to break a three-way tie would change 1,893 of 62,388 scored choices. In 1,845 of those cases (97.46%), the replica with less estimated work also had later average dispatch times among requests awaiting a first token. It may have made less progress. These logs cannot show the queue, batch or cache changes that would follow a different choice. The effect on overall time to first token (TTFT) remains open.
 
-## 用一个对照隔离工作量的增量
+## Isolating the decision
 
-原 A1 和 U 在多个条件下都会分歧。只比较两者的全量均值，无法把差异归给特定规则。此次新增 A1T，保留原 A1、U、S 和 H。若 1.38 按原门槛通过，再用包含 short_split 的六臂版本。只需选一套同期矩阵，不能用旧批次补臂。
+A1 and U differ in multiple states. Add A1T to isolate the effect of pending work while retaining A1, U, S and H. Add short_split only if 1.38 passes its original criteria. Use one concurrent design, with all arms measured in the same study.
 
-| 策略 | n 不等 | n 相等 |
-|---|---|---|
-| S | 选短侧 | 按全局到达序号奇偶交替 |
-| H | 选短侧 | M1 当前预填充成本较小侧，双空闲优先命中，同分交替 |
-| A1 | 选短侧 | 相对奇偶侧，只有对侧预计命中 h 不低、未发布首词元数 P 不高，且至少一项严格更好才改派 |
-| A1T | 选短侧 | 仅 h、P 也相等时比较待处理量，选择较小侧，同分保留 A1。其余全部沿用 A1 |
-| U | 选短侧 | 选择当前预计未命中量与待处理量之和较小侧，同分交替 |
-| short_split（条件臂） | 选短侧 | M1 的 HW，包含按批上限折算的全部在途预计成本 |
+All arms choose the shorter queue when in-flight counts n differ. When n matches, the alternating choice follows the parity of the global arrival index.
 
-n 为已派发且未登记完成的请求数。待处理量 B 为该侧尚未发布首词元的每条在途请求在**派发时**预计的未命中 token 之和。首词元发布后移除该项，成功完成才更新命中目录。两侧 h 相等时当前请求的预计未命中量相同，U 的方向由 B 单独决定。B 没有扣除预填充已经执行的部分，也不含解码负担。它衡量客户端能看到的工作量，真实剩余 GPU 工作未知。
-
-例如序号指向左侧，两侧 n = 2、h = 2,048、P = 1。左边未出首词元的请求预计未命中 6,144，右边为 4,096。A1 选左，A1T 和 U 选右。若两边都是 4,096，三者均保留左侧。若只有一边 P 更少，A1T 继续按 A1 处理，U 可以给出不同选择。
-
-## 两种问题分开验证
-
-**持续策略的全局效果。** 各臂从预热开始按自身缓存和在途状态选边。沿用 30 秒预热、90 秒计分、30 秒排空、70% 到达率、泊松定长/泊松变长/突发变长以及输出 16。主机、重复、场景内各臂共用预生成到达、长度、家族与版本，独立前缀编号。使用 Williams 顺序平衡位置和相邻方向。每个五臂周期 10 个重复，六臂周期 6 个重复。本地各验证一个周期，不决定未来重复数。
-
-| 主差值 | 正值含义 |
+| Arm | Rule on equal n |
 |---|---|
-| 平均 TTFT(A1) − 平均 TTFT(A1T) | 在三项相等时加入工作量选择可降低全量平均 TTFT |
-| 平均 TTFT(U) − 平均 TTFT(A1) | A1 整体快于 U，与原 A1 对照方向相同 |
+| S | Alternate |
+| H | Minimize the M1 prefill cost, maximize hits when both idle, alternate on ties |
+| A1 | Switch from the alternating choice only if predicted hits h are at least as high, the unpublished first-token count P is at most as high and at least one improves strictly |
+| A1T | Follow A1 except when h and P also match. Then minimize pending work, retaining A1 on a tie |
+| U | Minimize current predicted misses plus pending work, alternating on ties |
+| short_split (conditional) | M1 HW, including all estimated in-flight costs scaled by the batch limit |
 
-全量指计分窗口内所有计划到达，不限制是否触发。TTFT 从计划到达到首词元，先在每轮成功请求内求均值与最近秩 P99。每个主机、重复内先配对再等权平均三场景，主机等权。16,000 次主机内完整重复块重采样，两项主差各报双侧 97.5% 百分位区间。只有第一项区间整体为正才支持该设定下的增量收益，跨零保留不确定性。缺轮、错配、日志故障或回退不进入干净对比。请求失败原样计数，含失败的 2 秒 SLO 分母和按 2 秒计失败的截断均值另报。全失败轮的未截断均值缺失，相关区间不生成。任何失败均需复核，不能由脚本判优。
+n counts dispatched requests without recorded completion. Pending work B sums predicted misses **at dispatch** for in-flight requests without a published first token. Publication removes a term. Only successful completion updates the hit directory. When h matches, U ranks solely by B. B ignores completed prefill work and decode load. True remaining GPU work is unknown.
 
-A1T − U、S/H 等对照、尾延迟、吞吐、命中、决策开销、首词元发布滞后和各臂自身覆盖作辅助。切勿把各臂各自进入三项平局后的条件均值差当作干预效应。
+Suppose parity points left and both sides have n = 2, h = 2,048 and P = 1. Pending requests have 6,144 predicted misses on the left and 4,096 on the right. A1 chooses left, A1T and U choose right. At 4,096 on both sides, all three choose left. When P differs, A1T follows A1 and U may diverge.
 
-**单次改派的后续影响。** 独立 first 模式从 A1 开始。预热不触发。计分时首次满足三项相等且 U 严格偏好对侧的快照锁定后，使用独立随机流 1∶1 分派，0 留在 A1，1 改选 U。此后恢复 A1，后续状态允许分叉。记录目标、紧接的 32 条、合计 33 条及截断指标，按 0 组减 1 组描述。未触发轮保留，分派后失败不重抽，短窗口不补齐，缺任一组或有缺失时不输出该项组间主差。这里验证的是干预可行性，单次窗口不能代替持续策略的全流量比较。
+## Two separate evaluations
 
-## 1.37B 历史覆盖与进度冲突
+### Sustained policies
 
-[54 行分层汇总](evidence/scope.csv) · [1,080 行逐轮明细](evidence/trials.csv) · [独立核对](evidence/agecheck.json) · [原始包 SHA-256](evidence/inputs.json)
+Every arm routes from warm-up onward using its own state. Use 30 s warm-up, 90 s scoring, 30 s drain, 70% of calibrated capacity, fixed-length Poisson, mixed-length Poisson and bursty mixed-length arrivals, and 16 output tokens. Arms share arrival schedules, lengths, families and versions within host, repeat and scenario, with separate prefix namespaces. Williams sequences balance position and adjacent order. The fixtures cover one cycle each, ten repeats for five arms and six for six arms. Live sample sizes remain open.
 
-沿用两机各 180 轮和全部原始种子、到达与前缀，预热和计分无失败，无排除。三种历史策略各 120 轮。按原完成反馈重建在途状态，首词元接收时间加假设延迟严格早于决策截点才算可见。每组的改派数与既有 A1 回放和 A1-LIT 定义逐一核对，未查看留出。不同轨迹或不同延迟假设不累加。没有真实的 A1、U、A1T 运行结果。
+| Primary mean TTFT difference | Meaning of a positive value |
+|---|---|
+| A1 − A1T | Using pending work on three-way ties reduces overall mean TTFT |
+| U − A1 | A1 is faster overall than U |
 
-| 原策略，零额外延迟 | 三项相等，含空闲 | 三项相等且 P > 0 | 待处理量有差 | A1T 相对 A1 改派 | 改往平均派发较晚侧 | 首次触发 / 完整窗口 |
+Include all planned scoring arrivals regardless of eligibility. Measure from scheduled arrival. Compute mean and nearest-rank P99 over successes per trial. Pair within host and repeat, weighting scenarios and hosts equally. Resample complete repeat blocks within hosts 16,000 times. Report a two-sided 97.5% percentile interval for each primary difference. Only a strictly positive first interval supports incremental benefit.
+
+Keep missing trials, mismatches, journal faults and fallbacks out of clean comparisons and report them. Count failures in the 2 s SLO denominator and charge 2 s in the capped mean. A trial without successes has no uncapped mean or corresponding interval. Review every failure before interpreting performance. Secondary outcomes include A1T − U, S and H controls, tail latency, throughput, hits, decision cost, publication lag and coverage by arm. Conditional means from different trajectories cannot identify intervention effects.
+
+### One intervention
+
+In `first` mode, start with A1. After warm-up, lock the first snapshot where n, h and P match and U strictly prefers the opposite side. Use an independent 1:1 draw, with 0 retaining A1 and 1 switching to U. Restore A1 afterward and allow states to diverge. Compare group 0 minus group 1 for the target, the next 32 arrivals, the combined 33 and capped outcomes. Keep trials without a trigger, failures after assignment and short windows. Never redraw or pad. Omit a contrast when a group or required value is missing. This tests feasibility separately from sustained policy performance.
+
+## Historical coverage and dispatch age
+
+[54 strata](evidence/scope.csv) · [1,080 trial records](evidence/trials.csv) · [Independent check](evidence/agecheck.json) · [Input hashes](evidence/inputs.json)
+
+Reuse all 180 trials per host, 120 per original policy, with original seeds, schedules and prefixes. No exclusions or failures occurred in warm-up or scoring. Reconstruct in-flight state from completion feedback. Count a first token only when receipt plus assumed delay strictly precedes the cutoff. Every group agrees with A1 replay and the A1-LIT definition. No holdout data were used. Keep traces and delay assumptions separate. None measures a live A1, U or A1T run.
+
+| Trace at zero delay | Three-way ties including idle | Ties with P > 0 | Different B | A1T changes | Switches to later dispatch | First triggers / full windows |
 |---|---:|---:|---:|---:|---:|---:|
-| Shortest | 11,105 | 5,504 | 3,264 | 1,893 | 1,845（97.46%） | 120 / 119 |
-| Split | 8,377 | 3,955 | 2,281 | 1,178 | 683（57.98%） | 120 / 120 |
-| guard_bayes | 9,619 | 4,495 | 2,694 | 1,305 | 759（58.16%） | 120 / 120 |
+| Shortest | 11,105 | 5,504 | 3,264 | 1,893 | 1,845 (97.46%) | 120 / 119 |
+| Split | 8,377 | 3,955 | 2,281 | 1,178 | 683 (57.98%) | 120 / 120 |
+| guard_bayes | 9,619 | 4,495 | 2,694 | 1,305 | 759 (58.16%) | 120 / 120 |
 
-- **分母。** Shortest 上 3,264 次工作量有差，奇偶选择已经指向较小侧 1,371 次。剩余 1,893 次占全量 3.03%。深队列（各至少两条在途）占 1,204 次。按工作量差 1,024、2,048、更大分别为 1,150、529、214 次。U 和 A1 的另 793 次分歧发生在三项相等范围外。
-- **年龄。** 只比较 P 条未出首词元请求的平均派发时间。两侧 P 相同，故可直接比时间戳之和。独立实现从完成发布时间和首词元时刻重建活跃集合，不读取原 feedback、U 分数或原命中估计。用决策 cut 或发送 start 得到的汇总一致。各侧 P = 1 时仍有 1,190 / 1,213 次改向较晚派发侧。较晚派发不等于目标一定更慢，不能据此否定 U。
-- **外推。** 两机 Shortest 上分别为 895 / 915 和 950 / 978。三场景改派数依次为 414、760、719。唯一零延迟短窗口来自 A 机泊松定长重复 2，首次分歧序号 640，已保留。
-- **可见延迟。** Shortest 假设额外延迟为 10 / 50 ms 时，改派总数为 1,974 / 2,264。原 1,893 个位置只保留 1,840 / 1,615 个，原 120 个首次位置只保留 112 / 81 个。测量时应记录真实首词元发布滞后。旧日志无法观测另一侧的反事实 TTFT。
+- **Denominator.** Of 3,264 unequal workloads under Shortest, parity already chose the smaller side 1,371 times. The other 1,893 represent 3.03% of all decisions, with 1,204 at depth two or more per side. Work gaps of 1,024, 2,048 and more account for 1,150, 529 and 214 cases. U and A1 also disagree 793 times outside the three-way tie.
+- **Age.** Compare average dispatch times only for the P pending requests. Equal P permits comparing sums. Independent reconstruction uses completion publication and first-token times without reading feedback lists, U scores or original hit estimates. Decision cutoff and actual send start give identical totals. At P = 1, 1,190 of 1,213 changes favor later dispatch. Later dispatch alone cannot predict target latency.
+- **Breakdown.** The two hosts contribute 895/915 and 950/978. Changes by scenario are 414, 760 and 719. The only short window at zero delay occurred on host A, fixed-length Poisson, repeat 2, first disagreement at index 640.
+- **Visibility.** Adding 10 or 50 ms yields 1,974 or 2,264 changes. Of the original 1,893 positions, 1,840 or 1,615 remain. Of 120 first positions, 112 or 81 remain. Measure real publication lag in future trials.
 
-## 本地验证和复跑
+## Reproduction
 
-[选择与独立重建](au.py) · [同期统计](study.py) · [历史覆盖](scope137.py) · [年龄复核](agecheck.py) · [测试](test_au.py) · [模拟记录](evidence/simulation.json) · [文件校验值](SHA256.txt)
+[Selector and reconstruction](au.py) · [Paired analysis](study.py) · [Coverage](scope137.py) · [Age check](agecheck.py) · [Tests](test_au.py) · [Simulation record](evidence/simulation.json) · [Hashes](SHA256.txt)
 
-复用 A1 的 choices、Trial 事件消费、发送回调、清理、独立 oracle 和排程函数，直接使用 M12 的 EVT 与 M1 冻结目录。每个正常决策只读锁内已发布事件，实际选侧登记在同一锁内。回放从事件重建命中与在途记录，再独立从未出首词元请求计算 B 校验 A1T。已测 11 项，包括 7,200 组规则输入、并发、篡改、失败、窗口、分派、统计方向及空值。下列均为人工时钟的模拟日志，正常矩阵无失败或回退，故障注入另计。
+The code reuses A1 selection, event consumption, send callbacks, cleanup, independent oracle and scheduling, M12 EVT and the fixed M1 directory. Decisions read published events and register a choice under one lock. Replay reconstructs hit estimates and in-flight records, then independently computes B. Eleven tests cover 7,200 rule inputs, concurrency, tampering, failures, windows, assignment, contrast direction and missing data. The artificial clocks yielded no normal-run failures or fallbacks. Fault injection was separate.
 
-| 模板 | 轮数 | 含预热到达 | EVT 事件 | 用途 |
+| Fixture | Trials | Arrivals including warm-up | EVT events | Coverage |
 |---|---:|---:|---:|---|
-| [五臂](evidence/fixture-5.csv) | 300 | 209,235 | 418,470 | 20 个完整配对块 |
-| [条件六臂](evidence/fixture-6.csv) | 216 | 148,050 | 296,100 | 12 个完整配对块 |
-| [首次干预](evidence/fixture-first.csv) | 24 | 16,939 | 33,878 | 留在 A1 13 轮，改选 U 11 轮 |
+| [Five arms](evidence/fixture-5.csv) | 300 | 209,235 | 418,470 | 20 complete blocks |
+| [Six arms](evidence/fixture-6.csv) | 216 | 148,050 | 296,100 | 12 complete blocks |
+| [First intervention](evidence/fixture-first.csv) | 24 | 16,939 | 33,878 | 13 retained A1, 11 switched to U |
 
-使用 Python 3.10 及以上标准库，在项目根目录或压缩包解压根目录运行。验证入口阻止网络和子进程，默认逐字节比较留存结果。完整验证另需原始双机归档，默认从本机 D 盘读取。可用 `--base` 指定其所在目录，`--save-new` 只写入新目录。
+From the repository root with Python 3.10+ and its standard library, run
 
-```powershell
+```sh
 python -B -X utf8 A1-U/verify_local.py --sim-only
-python -B -X utf8 A1-U/verify_local.py
 ```
 
-[本地日志分析](analyze_local.py) 接收独立排程 JSON、按排程排序的逐轮 JSONL 和新输出路径。排程对象含 study（A1-U）、synthetic、arms、rates（各机实际发流速率）和 specs（按模板完整字段）。每行日志为 Session.close 返回值。模拟输入必须显式添加 `--synthetic`，来源标记和编号域均核对。另用低负载、应答时间与选边无关的模拟日志检查分析入口，两项主差及区间均为零，24 轮首次干预中 16 轮未触发并保留。测试数据不能用于判优。
+The verifier blocks network and subprocesses and compares bytes by default. For full verification, replace `--sim-only` with `--base DIR` pointing to both original archives. `--save-new DIR` writes only to a new directory.
 
-**后续条件。** 本轮没有登记新采样范围，未操作服务器。实测前应核对 1.38 及 M12 逐机状态、开发样本量、种子和前缀、质量门槛与独立留出。建议先比较全量主差，再结合年龄冲突和首次分歧窗口解释结果。
+[Local analysis](analyze_local.py) takes a separate schedule JSON, trial JSONL in schedule order and a fresh output path. The schedule includes study (A1-U), synthetic, arms, rates by host and full specs. Each line is a `Session.close` result. Synthetic inputs require `--synthetic` and valid provenance and ID ranges. With low load and route-independent response times, both primary differences and intervals were zero. The analysis retained 16 of 24 trials without triggers.
+
+Before new sampling, review 1.38, M12, sample sizes, seeds, prefix ranges, quality criteria and independent holdouts. Evaluate overall differences before interpreting age conflicts and first disagreements.

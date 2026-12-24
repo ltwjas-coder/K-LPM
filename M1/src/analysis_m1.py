@@ -85,19 +85,19 @@ def progress_metrics(log):
 
 
 def progress_summary(rows):
-    notes=['','执行进度诊断，仅作描述。分母为各策略自身轨迹的原始观测次数。']
+    notes=['','Descriptive progress checks. Denominators count observations on each policy trajectory.']
     for p in d.TEST:
         sub=[r for r in rows if r['policy']==p]
         def total(k):return sum(r[k] for r in sub)
-        def ratio(a,b):return f'{total(a)}/{total(b)}' if total(b) else '无有效样本'
-        notes.append(f"{p}　在途各一条时选较早派发侧 {ratio('older','n11')}，"
-                     f"仅一侧已回首词元时选择该侧 {ratio('chose_returned','one_returned')}，"
-                     f"其中目标预计命中相同 {ratio('same_hit_chose_returned','same_hit_one_returned')}，"
-                     f"阶段未知 {total('phase_unknown')} 次。")
-        notes.append(f"　同一状态分别套用 S、HW 会分歧 {total('proj_S_HW')} 次，"
-                     f"其中非空且预计命中相同 {total('changed_busy_equal')} 次。")
-    notes+=['首词元时刻只用于回看，已回侧可能仍在解码。上述比例不是选对率。'
-            '每条历史状态上的模拟选择不提供未选侧延迟。']
+        def ratio(a,b):return f'{total(a)}/{total(b)}' if total(b) else 'no valid samples'
+        notes.append(f"{p}  One in flight per side, chose earlier dispatch {ratio('older','n11')}, "
+                     f"only one first token returned, chose that replica {ratio('chose_returned','one_returned')}, "
+                     f"same measure with equal predicted hits {ratio('same_hit_chose_returned','same_hit_one_returned')}, "
+                     f"unknown phase {total('phase_unknown')} cases.")
+        notes.append(f"  Projected S and HW disagree in {total('proj_S_HW')} states, "
+                     f"including busy ties with equal predicted hits {total('changed_busy_equal')} cases.")
+    notes+=['First-token times are retrospective. A replica may still be decoding. These shares do not measure accuracy. '
+            'Projected actions cannot reveal latency on the unchosen side.']
     return notes
 
 def conditions(lab,log):
@@ -177,7 +177,7 @@ def node(path,launcher,profiles,tab,notes):
                 st['deadline_epoch']==st['submitted_epoch']+window.BUDGET and
                 st['sampling_deadline_epoch']==st['deadline_epoch']-window.RESERVE and
                 st['target_trials']==d.TOTAL,'unexpected run')
-        notes.append(f"{lab}　{st['state']}　记录 {st['total_trials']} 轮　{st.get('errors',[])}")
+        notes.append(f"{lab}  {st['state']}  recorded {st['total_trials']} trials  {st.get('errors',[])}")
         require(st['state']=='COMPLETED' and not st['errors'],'run incomplete: '+lab)
         result=read(z,'result.json')
         require(result==st['result'] and result['host']==lab and
@@ -223,14 +223,14 @@ def node(path,launcher,profiles,tab,notes):
                     quartet.clear()
         require(info['state']=='OK' and len(rows)==info['blocks']==info['valid_blocks']==len(order)==d.TOTAL and
                 info['strict_blocks']==sum(r['failed_fraction']==0 for r in rows) and not quartet,'stage incomplete')
-        notes.append(f"{lab}　双副本标定 {cap['rps']:.3f} 次/秒，目标 {cap['rps']*.7:.3f} 次/秒。")
+        notes.append(f"{lab}  two-replica calibration {cap['rps']:.3f} requests/s, target {cap['rps']*.7:.3f} requests/s.")
         return lab,rows,groups,events
 
 def combined(launcher,paths,dest):
     dest=Path(dest)
     d.selfcheck()
     profiles,tab,_=router.frozen(launcher)
-    notes=['KLPM M1　平局时当前请求缓存收益与在途成本的双机消融']
+    notes=['KLPM M1  Two-host ablation of current cache savings and in-flight costs on ties']
     errors=[]
     parts={}
     for i,path in enumerate(paths):
@@ -238,34 +238,34 @@ def combined(launcher,paths,dest):
             lab,rr,gg,ee=node(path,launcher,profiles,tab,notes)
             require(lab not in parts,'duplicate host')
             parts[lab]=(rr,gg,ee)
-        except Exception as e:errors.append(f'归档 {i+1}　{type(e).__name__} {str(e)[:200]}')
+        except Exception as e:errors.append(f'Archive {i+1}  {type(e).__name__} {str(e)[:200]}')
     clean=set(parts)==set('AB') and not errors
     if not clean:
-        notes+=['双机数据不完整或核验未通过，不做正式比较。']+errors
+        notes+=['Incomplete or unverified host data. No formal comparison.']+errors
     else:
         rows,groups,events=([v for h in 'AB' for v in parts[h][i]] for i in range(3))
         count=sum(r['offered'] for r in rows)
         failed=sum(r['offered']-r['completed'] for r in rows)
         warm=sum(r['warm_failures'] for r in rows)
-        notes.append(f'两机 {len(rows)} 轮通过轨迹和逐次决策复核。计分窗口 {count:,} 次请求，'
-                     f'失败 {failed:,} 次。另有预热失败 {warm:,} 次。')
+        notes.append(f'Across both hosts, {len(rows)} trials passed trace and decision checks. Scored {count:,} requests with '
+                     f'{failed:,} failures. Warm-up failures {warm:,}.')
         try:
             save(dest,'trials.csv',rows)
             save(dest,'ties.csv',groups)
             save(dest,'trajectories.csv',events)
             notes+=stats_m1.analyze(rows,dest)
-            notes+=['','按实际路由状态统计。这里的队列长度指路由器观察到的在途数。']
+            notes+=['','Observed routing states. Queue length counts in-flight requests visible to the router.']
             for policy in d.TEST:
                 selected=[r for r in rows if r['policy']==policy]
                 def tot(key):return sum(r[key] for r in selected)
-                notes.append(f"{policy}　不等长时选较忙侧 {tot('chose_long')}/{tot('unequal')}，"
-                    f"平局改动轮换选择 {tot('tie_vs_rotate')}/{tot('idle')+tot('equal_busy')}，"
-                    f"空闲且命中估计不同而选低命中侧 {tot('idle_low')}/{tot('idle_diff')}，"
-                    f"等长非空选高成本侧 {tot('busy_costly')}/{tot('equal_busy')}。")
+                notes.append(f"{policy}  Chose busier replica with unequal queues {tot('chose_long')}/{tot('unequal')}, "
+                    f"overrode parity on ties {tot('tie_vs_rotate')}/{tot('idle')+tot('equal_busy')}, "
+                    f"chose fewer predicted hits with both idle and predictions unequal {tot('idle_low')}/{tot('idle_diff')}, "
+                    f"chose higher cost on nonempty ties {tot('busy_costly')}/{tot('equal_busy')}.")
             notes+=progress_summary(rows)
         except Exception as e:
             clean=False
-            notes.insert(0,'统计未完成，请勿作结论。'+str(e)[:300])
+            notes.insert(0,'Analysis incomplete. Withhold conclusions. '+str(e)[:300])
     with (dest/'report.txt').open('x',encoding='utf-8-sig') as f:
         f.write('\n'.join(notes)+'\n')
     return clean

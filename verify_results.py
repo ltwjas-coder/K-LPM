@@ -99,7 +99,7 @@ def main():
     # The README uses the opposite direction to show the added waiting time.
     hits = [-v for v in difference("shortest", "mean_hit")]
     delays = [-v for v in difference("shortest", "mean_ms")]
-    saved = {(r["host"], int(r["rep"])): r for r in rows(ROOT / "路由分析-1.37/blocks.csv")
+    saved = {(r["host"], int(r["rep"])): r for r in rows(ROOT / "analysis-1.37/blocks.csv")
              if r["baseline"] == "shortest"}
     for block, dh, dt in zip(BLOCKS, hits, delays):
         for k, x in (("split_minus_mean_hit", dh), ("split_minus_mean_ms", dt)):

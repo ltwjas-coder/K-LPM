@@ -1,63 +1,63 @@
-﻿实验 1.22C  ·  后到请求会让目标错过下一批吗？
-两机四时段核验通过。
-共 7392 次双发。完整周期 616，有效 614，严格 614。每周期含 6 组 × 2 次位置交换。
-主比较中 X 为后到请求长命中，Y 为短命中。正数表示 X 侧更常错过下一批或耗时更长。
-恰好满额  X 100.0%  Y 0.0%  差 +100.00 个百分点  97.5% 区间 [+100.00, +100.00]  等待差 +500.33 ms  TTFT 差 +105.69 ms
-超额 3072  X 100.0%  Y 0.0%  差 +100.00 个百分点  97.5% 区间 [+100.00, +100.00]  等待差 +641.63 ms  TTFT 差 +246.98 ms
-剩余 3072  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 +0.00 ms  TTFT 差 +12.67 ms
-不追加  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.13 ms  TTFT 差 -0.11 ms
-两侧短命中  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.06 ms  TTFT 差 -0.09 ms
-两侧长命中  X 100.0%  Y 100.0%  差 +0.00 个百分点  等待差 -0.12 ms  TTFT 差 -0.13 ms
-严格时间窗复核（仅列两项主比较）
-恰好满额  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +500.33 ms  TTFT 差 +105.69 ms
-超额 3072  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +641.63 ms  TTFT 差 +246.98 ms
-A  COMPLETED  2/2 时段，3684 次双发，重试 0 次
-B  COMPLETED  2/2 时段，3708 次双发，重试 0 次
+Experiment 1.22C | Can later arrivals cause the target to miss the next batch?
+Verified both hosts across four periods.
+7392 dual dispatches in 616 complete cycles, 614 valid and 614 strict. Each cycle contains 6 groups × 2 physical swaps.
+Later arrivals have long prefix hits on X and short hits on Y in the primary comparison. Positive means more misses or longer waits on X.
+Exact budget  X 100.0%  Y 0.0%  difference +100.00 percentage points  97.5% interval [+100.00, +100.00]  wait difference +500.33 ms  TTFT difference +105.69 ms
+Over by 3072  X 100.0%  Y 0.0%  difference +100.00 percentage points  97.5% interval [+100.00, +100.00]  wait difference +641.63 ms  TTFT difference +246.98 ms
+Spare 3072  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference +0.00 ms  TTFT difference +12.67 ms
+No extra arrivals  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.13 ms  TTFT difference -0.11 ms
+Both short hits  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.06 ms  TTFT difference -0.09 ms
+Both long hits  X 100.0%  Y 100.0%  difference +0.00 percentage points  wait difference -0.12 ms  TTFT difference -0.13 ms
+Strict time window, two primary comparisons
+Exact budget  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +500.33 ms  TTFT difference +105.69 ms
+Over by 3072  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +641.63 ms  TTFT difference +246.98 ms
+Host A completed 2/2 periods, 3684 dual dispatches, 0 retries.
+Host B completed 2/2 periods, 3708 dual dispatches, 0 retries.
 
-分层核验
-A 时段 1  4/12288  OK  有效 197/197，严格 197，前两批不符 0 次。
-A 时段 2  8/24576  OK  有效 109/110，严格 109，前两批不符 1 次。
-B 时段 1  8/24576  OK  有效 107/107，严格 107，前两批不符 0 次。
-B 时段 2  4/12288  OK  有效 201/202，严格 201，前两批不符 1 次。
-质量标记（可重复）  X_composition 2，X_outside 2，Y_outside 2，X_late_window 2，Y_late_window 2，Y_composition 1，X_age 1，Y_age 1
+Checks by stratum
+A period 1  4/12288  OK  valid 197/197, strict 197, first two batches mismatched 0.
+A period 2  8/24576  OK  valid 109/110, strict 109, first two batches mismatched 1.
+B period 1  8/24576  OK  valid 107/107, strict 107, first two batches mismatched 0.
+B period 2  4/12288  OK  valid 201/202, strict 201, first two batches mismatched 1.
+Quality flags (may overlap)  X_composition 2, X_outside 2, Y_outside 2, X_late_window 2, Y_late_window 2, Y_composition 1, X_age 1, Y_age 1
 
-A-c4  有效完整周期
-恰好满额  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +234.64 ms  TTFT 差 +96.93 ms
-超额 3072  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +379.85 ms  TTFT 差 +242.17 ms
-剩余 3072  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.04 ms  TTFT 差 +6.69 ms
-不追加  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.12 ms  TTFT 差 -0.11 ms
-两侧短命中  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.07 ms  TTFT 差 -0.11 ms
-两侧长命中  X 100.0%  Y 100.0%  差 +0.00 个百分点  等待差 -0.09 ms  TTFT 差 -0.11 ms
+A-c4  valid complete cycles
+Exact budget  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +234.64 ms  TTFT difference +96.93 ms
+Over by 3072  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +379.85 ms  TTFT difference +242.17 ms
+Spare 3072  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.04 ms  TTFT difference +6.69 ms
+No extra arrivals  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.12 ms  TTFT difference -0.11 ms
+Both short hits  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.07 ms  TTFT difference -0.11 ms
+Both long hits  X 100.0%  Y 100.0%  difference +0.00 percentage points  wait difference -0.09 ms  TTFT difference -0.11 ms
 
-A-c8  有效完整周期
-恰好满额  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +764.63 ms  TTFT 差 +114.62 ms
-超额 3072  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +902.05 ms  TTFT 差 +252.02 ms
-剩余 3072  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 +0.07 ms  TTFT 差 +18.76 ms
-不追加  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.10 ms  TTFT 差 -0.05 ms
-两侧短命中  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 +0.02 ms  TTFT 差 +0.03 ms
-两侧长命中  X 100.0%  Y 100.0%  差 +0.00 个百分点  等待差 -0.10 ms  TTFT 差 -0.09 ms
+A-c8  valid complete cycles
+Exact budget  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +764.63 ms  TTFT difference +114.62 ms
+Over by 3072  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +902.05 ms  TTFT difference +252.02 ms
+Spare 3072  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference +0.07 ms  TTFT difference +18.76 ms
+No extra arrivals  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.10 ms  TTFT difference -0.05 ms
+Both short hits  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference +0.02 ms  TTFT difference +0.03 ms
+Both long hits  X 100.0%  Y 100.0%  difference +0.00 percentage points  wait difference -0.10 ms  TTFT difference -0.09 ms
 
-B-c4  有效完整周期
-恰好满额  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +234.82 ms  TTFT 差 +96.88 ms
-超额 3072  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +379.97 ms  TTFT 差 +241.94 ms
-剩余 3072  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.10 ms  TTFT 差 +6.16 ms
-不追加  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.11 ms  TTFT 差 -0.11 ms
-两侧短命中  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.10 ms  TTFT 差 -0.16 ms
-两侧长命中  X 100.0%  Y 100.0%  差 +0.00 个百分点  等待差 -0.12 ms  TTFT 差 -0.14 ms
+B-c4  valid complete cycles
+Exact budget  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +234.82 ms  TTFT difference +96.88 ms
+Over by 3072  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +379.97 ms  TTFT difference +241.94 ms
+Spare 3072  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.10 ms  TTFT difference +6.16 ms
+No extra arrivals  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.11 ms  TTFT difference -0.11 ms
+Both short hits  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.10 ms  TTFT difference -0.16 ms
+Both long hits  X 100.0%  Y 100.0%  difference +0.00 percentage points  wait difference -0.12 ms  TTFT difference -0.14 ms
 
-B-c8  有效完整周期
-恰好满额  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +767.23 ms  TTFT 差 +114.32 ms
-超额 3072  X 100.0%  Y 0.0%  差 +100.00 个百分点  等待差 +904.63 ms  TTFT 差 +251.79 ms
-剩余 3072  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 +0.09 ms  TTFT 差 +19.05 ms
-不追加  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.18 ms  TTFT 差 -0.17 ms
-两侧短命中  X 0.0%  Y 0.0%  差 +0.00 个百分点  等待差 -0.10 ms  TTFT 差 -0.12 ms
-两侧长命中  X 100.0%  Y 100.0%  差 +0.00 个百分点  等待差 -0.19 ms  TTFT 差 -0.19 ms
+B-c8  valid complete cycles
+Exact budget  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +767.23 ms  TTFT difference +114.32 ms
+Over by 3072  X 100.0%  Y 0.0%  difference +100.00 percentage points  wait difference +904.63 ms  TTFT difference +251.79 ms
+Spare 3072  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference +0.09 ms  TTFT difference +19.05 ms
+No extra arrivals  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.18 ms  TTFT difference -0.17 ms
+Both short hits  X 0.0%  Y 0.0%  difference +0.00 percentage points  wait difference -0.10 ms  TTFT difference -0.12 ms
+Both long hits  X 100.0%  Y 100.0%  difference +0.00 percentage points  wait difference -0.19 ms  TTFT difference -0.19 ms
 
-如何解读
-错过下一批指目标没有进入背景批结束后的第一个被记录的预填充批。有效性不按目标是否入批筛选。
-目标发出后 25 ms 才开始追加，每次相隔 5 ms。时间按客户端开始发送记录，无法保证服务端接收顺序。
-每个后到请求未命中量均为 3072，长命中与短命中的总长度仍相差 2048，等待差和 TTFT 差应分开解释。
-先平均两个副本位置，再按完整周期求均值，A/B 与两个配置构成四层，各占四分之一。严格时间窗是敏感性分析。
-仅对有效样本的满额和超额两项总体差给出区间。每层至少 12 个有效周期，分层循环块自助法，块长 4，重复 2400 次。
-两项各用 97.5% 百分位区间。区间退化时只说明重抽样未看到变化。结果仅覆盖这两台机器和这套受控负载。
-这里没有部署新的路由器，不能直接推断线上端到端收益。
+Interpretation
+A miss means the target did not enter the first recorded prefill batch after the background batch. Validity does not depend on admission.
+Additional sends start 25 ms after target dispatch and are spaced 5 ms apart. Client send times cannot guarantee server receipt order.
+Each later arrival has 3072 misses. Total length still differs by 2048 between long and short hits. Interpret waiting and TTFT separately.
+Average the two replica placements then complete cycles. The four host × configuration strata each receive one quarter weight. The strict window tests sensitivity.
+Only the overall exact and over-budget differences on valid observations receive intervals. Require at least 12 valid cycles per stratum. Use a stratified circular block bootstrap of length 4 with 2400 draws.
+Each percentile interval uses 97.5% coverage. A degenerate interval means only that resampling saw no variation. Results apply to these hosts and workload.
+No new router was deployed. End-to-end online gains remain unknown.

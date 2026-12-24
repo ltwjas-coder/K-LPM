@@ -1,38 +1,38 @@
-﻿实验 1.23  加入 5120 校准点，留出 4608 和 5632 验证背景成本模型
-A  COMPLETED  4/4 时段，3584 次双发，重试 0 次
-B  COMPLETED  4/4 时段，3584 次双发，重试 0 次
-校准严格周期 128/128，验证有效周期 176/176，严格周期 175/176。
-主比较用同一批验证请求和相同的目标成本 T。正差表示三点分段的平均误选代价更低。
-留出长度 4608 和 5632  4224 次，直线 2.276 → 分段 1.349 ms，差 +0.927，97.5% 区间 [+0.912, +0.941]，支持降低。
-1.22 两类失效条件复测  352 次，直线 14.820 → 分段 0.000 ms，差 +14.820，97.5% 区间 [+14.429, +15.163]，支持降低。
-留出长度  平均误选代价（ms）  两点直线 2.276，三点分段 1.349，二次曲线 2.419，最近邻查表 14.672。
-等待时差 MAE  14.298 → 11.237 ms。TTFT 时差 MAE  15.054 → 11.701 ms。
-明确误选 878 → 531，预测打平 0 → 0。选路变化 16.64%，回退 0.00%。
-误选代价 P95  16.364 → 11.336 ms。以下为分组描述。
-含 4608  2112 次，直线 1.845 → 分段 0.002 ms，差 +1.842 ms。
-含 5632  2112 次，直线 2.707 → 分段 2.696 ms，差 +0.011 ms。
-上限 4  2112 次，直线 4.125 → 分段 2.286 ms，差 +1.839 ms。
-上限 8  2112 次，直线 0.427 → 分段 0.413 ms，差 +0.014 ms。
-严格周期复核  留出长度 4200 次，直线 2.275 → 分段 1.349 ms。
-这是受控双发的离线选路代价，不能直接推断线上 TTFT 或 P99 的收益。
+Experiment 1.23 | Add a calibration point at 5120 and validate background costs at 4608 and 5632
+Host A completed 4/4 periods, 3584 dual dispatches, 0 retries.
+Host B completed 4/4 periods, 3584 dual dispatches, 0 retries.
+Calibration had 128/128 strict cycles. Validation had 176/176 valid cycles, including 175/176 strict cycles.
+Both methods use identical validation requests and target cost T. Positive means less mean regret for the three-point piecewise rule.
+Held-out lengths 4608 and 5632, 4224 observations. Linear 2.276 → piecewise 1.349 ms, reduction +0.927, 97.5% interval [+0.912, +0.941].
+Two failure cases from 1.22, 352 observations. Linear 14.820 → piecewise 0.000 ms, reduction +14.820, 97.5% interval [+14.429, +15.163].
+Held-out mean regret in ms, two-point line 2.276, three-point piecewise 1.349, quadratic 2.419, nearest neighbor 14.672.
+Wait difference MAE 14.298 → 11.237 ms. TTFT difference MAE 15.054 → 11.701 ms.
+Definite errors 878 → 531, predicted ties 0 → 0. Route changes 16.64%, fallback 0.00%.
+Regret P95 16.364 → 11.336 ms. Descriptive subgroups follow.
+Includes 4608  2112 observations, linear 1.845 → piecewise 0.002 ms, difference +1.842 ms.
+Includes 5632  2112 observations, linear 2.707 → piecewise 2.696 ms, difference +0.011 ms.
+Cap 4  2112 observations, linear 4.125 → piecewise 2.286 ms, difference +1.839 ms.
+Cap 8  2112 observations, linear 0.427 → piecewise 0.413 ms, difference +0.014 ms.
+Strict cycle check  held-out lengths 4200 observations, linear 2.275 → piecewise 1.349 ms.
+Controlled dual-dispatch regret cannot directly predict online TTFT or P99 gains.
 
-前两时段只采校准，后两时段只做验证。两个主比较使用完整有效周期，各层至少 24 个。校准每层至少 16 个严格周期。
-A/B 与两项配置构成四层，分层等权。按完整周期重抽 5,000 次，两项比较共用抽样索引，各给出 97.5% 百分位区间。
-区间以已校准的参数为条件，未计入重新校准、时间相关或跨天波动。区间退化只表示本次重抽未观察到变化。
-二次曲线、查表、各分组及绝对误差都只作诊断。预测打平按随机二选一计入期望代价，明确误选数单列，不含打平。
-已知问题复测仅含上限 4 的 midhigh_1024 和上限 8 的 midlow_3072。5120 已参加拟合，复测不证明对留出长度有效。
-复测 4 midhigh_1024  176 次，明确误选 166 → 0，代价 16.659 → 0.000 ms。
-复测 8 midlow_3072  176 次，明确误选 176 → 0，代价 12.981 → 0.000 ms。
-各层 5120 标定中位值减去两点直线的中点估计，负数表示直线高估。
-A 上限 4  偏差 -22.805 ms。
-A 上限 8  偏差 -21.644 ms。
-B 上限 8  偏差 -21.842 ms。
-B 上限 4  偏差 -22.863 ms。
-A 时段 1  4/12288  有效 32/32，严格 32，组批偏离 0。
-A 时段 2  8/24576  有效 32/32，严格 32，组批偏离 0。
-A 时段 3  8/24576  有效 44/44，严格 44，组批偏离 0。
-A 时段 4  4/12288  有效 44/44，严格 44，组批偏离 0。
-B 时段 1  8/24576  有效 32/32，严格 32，组批偏离 0。
-B 时段 2  4/12288  有效 32/32，严格 32，组批偏离 0。
-B 时段 3  4/12288  有效 44/44，严格 43，组批偏离 0。
-B 时段 4  8/24576  有效 44/44，严格 44，组批偏离 0。
+Use the first two periods for calibration, the last two for validation. Require 24 complete valid cycles per stratum for primary contrasts and 16 strict ones for calibration.
+Hosts A/B and two configurations form four equally weighted strata. Draw 5,000 complete-cycle resamples with common indices. Each contrast uses a 97.5% percentile interval.
+Intervals condition on fitted parameters, excluding recalibration, temporal dependence and day-to-day variation. Degenerate intervals indicate no resampled variation.
+Quadratic fits, lookups, subgroups and absolute errors are diagnostic. Score ties by expected random-choice regret, excluding them from definite errors.
+Retests cover only cap 4 midhigh_1024 and cap 8 midlow_3072. Length 5120 contributed to fitting, so retests cannot establish held-out performance.
+Retest 4 midhigh_1024, 176 cases, errors 166 → 0, regret 16.659 → 0.000 ms.
+Retest 8 midlow_3072, 176 cases, errors 176 → 0, regret 12.981 → 0.000 ms.
+Median calibration at 5120 minus linear midpoint by stratum. Negative means linear overestimation.
+A cap 4  deviation -22.805 ms.
+A cap 8  deviation -21.644 ms.
+B cap 8  deviation -21.842 ms.
+B cap 4  deviation -22.863 ms.
+A period 1  4/12288  valid 32/32, strict 32, batch deviations 0.
+A period 2  8/24576  valid 32/32, strict 32, batch deviations 0.
+A period 3  8/24576  valid 44/44, strict 44, batch deviations 0.
+A period 4  4/12288  valid 44/44, strict 44, batch deviations 0.
+B period 1  8/24576  valid 32/32, strict 32, batch deviations 0.
+B period 2  4/12288  valid 32/32, strict 32, batch deviations 0.
+B period 3  4/12288  valid 44/44, strict 43, batch deviations 0.
+B period 4  8/24576  valid 44/44, strict 44, batch deviations 0.

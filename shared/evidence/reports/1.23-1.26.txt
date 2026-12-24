@@ -1,32 +1,32 @@
-﻿实验 1.23 至 1.26  |  双机完成
-主机 A  COMPLETED  已完成 [123, 124, 125, 126]
-主机 B  COMPLETED  已完成 [123, 124, 125, 126]
+Experiments 1.23 to 1.26 | Both hosts complete
+Host A COMPLETED [123, 124, 125, 126]
+Host B COMPLETED [123, 124, 125, 126]
 
-1.23  两点直线与三点分段的误选代价比较
-留出长度 4608 和 5632  4224 次，直线 2.276 → 分段 1.349 ms，差 +0.927，97.5% 区间 [+0.912, +0.941]，支持降低。
-1.22 两类失效条件复测  352 次，直线 14.820 → 分段 0.000 ms，差 +14.820，97.5% 区间 [+14.429, +15.163]，支持降低。
+1.23 Regret for two-point linear versus three-point piecewise models
+Held-out lengths 4608 and 5632, 4224 observations. Linear 2.276 → piecewise 1.349 ms, reduction +0.927, 97.5% interval [+0.912, +0.941].
+Two failure cases from 1.22, 352 observations. Linear 14.820 → piecewise 0.000 ms, reduction +14.820, 97.5% interval [+14.429, +15.163].
 
-双机归档和四项实验的输入校验通过。
-实验 1.24 至 1.26  |  历史流量、选路与部署模式
-正差表示使用历史信息的规则代价更低。各组按主机与配置四层等权，主比较仅使用有历史的完整有效周期。
-1.24 single 持续  192 周期  2112 次双发  Brier 分数 0.1807 → 0.1490  差 +0.0317，97.5% 区间 [+0.0271, +0.0359]
-1.24 single 独立对照  64 周期  704 次双发  Brier 分数 0.1803 → 0.2046
-1.25 single 持续  187 周期  2805 次双发  误选代价 38.721 → 19.915 ms  差 +18.8067，97.5% 区间 [+15.6593, +21.8522]
-  两点直线 38.721，分段加平均修正 37.773，直线加历史 20.922 ms。
-1.25 single 独立对照  63 周期  945 次双发  误选代价 37.397 → 47.588 ms
-  两点直线 37.397，分段加平均修正 36.911，直线加历史 47.679 ms。
-1.26 single 持续  72 周期  504 次双发  分段 33.091，组合 25.886 ms
-1.26 single 独立对照  24 周期  168 次双发  分段 36.800，组合 46.423 ms
-1.26 decode 持续  72 周期  504 次双发  分段 164.432，组合 108.070 ms  后续 token 均时 7.20 ms
-1.26 decode 独立对照  24 周期  168 次双发  分段 181.115，组合 197.758 ms  后续 token 均时 7.03 ms
-1.26 chunk 持续  72 周期  504 次双发  分段 204.839，组合 106.002 ms  后续 token 均时 34.22 ms
-1.26 chunk 独立对照  24 周期  168 次双发  分段 211.756，组合 209.604 ms  后续 token 均时 29.77 ms
-1.26 overlap 持续  72 周期  504 次双发  分段 204.299，组合 145.795 ms  后续 token 均时 22.59 ms
-1.26 overlap 独立对照  24 周期  168 次双发  分段 226.975，组合 247.800 ms  后续 token 均时 18.90 ms
+Both archives and inputs for all four experiments passed verification.
+Experiments 1.24 to 1.26 | History, routing and deployment modes
+Positive means lower loss with history. Weight the four host/configuration strata equally. Primary contrasts require complete valid cycles with history.
+1.24 single persistent  192 cycles  2112 dual dispatches  Brier score 0.1807 → 0.1490  difference +0.0317, 97.5% interval [+0.0271, +0.0359]
+1.24 single independent control  64 cycles  704 dual dispatches  Brier score 0.1803 → 0.2046
+1.25 single persistent  187 cycles  2805 dual dispatches  regret 38.721 → 19.915 ms  difference +18.8067, 97.5% interval [+15.6593, +21.8522]
+  two-point line 38.721, piecewise plus mean correction 37.773, line plus history 20.922 ms.
+1.25 single independent control  63 cycles  945 dual dispatches  regret 37.397 → 47.588 ms
+  two-point line 37.397, piecewise plus mean correction 36.911, line plus history 47.679 ms.
+1.26 single persistent  72 cycles  504 dual dispatches  piecewise 33.091, combined 25.886 ms
+1.26 single independent control  24 cycles  168 dual dispatches  piecewise 36.800, combined 46.423 ms
+1.26 decode persistent  72 cycles  504 dual dispatches  piecewise 164.432, combined 108.070 ms  mean subsequent token time 7.20 ms
+1.26 decode independent control  24 cycles  168 dual dispatches  piecewise 181.115, combined 197.758 ms  mean subsequent token time 7.03 ms
+1.26 chunk persistent  72 cycles  504 dual dispatches  piecewise 204.839, combined 106.002 ms  mean subsequent token time 34.22 ms
+1.26 chunk independent control  24 cycles  168 dual dispatches  piecewise 211.756, combined 209.604 ms  mean subsequent token time 29.77 ms
+1.26 overlap persistent  72 cycles  504 dual dispatches  piecewise 204.299, combined 145.795 ms  mean subsequent token time 22.59 ms
+1.26 overlap independent control  24 cycles  168 dual dispatches  piecewise 226.975, combined 247.800 ms  mean subsequent token time 18.90 ms
 
-1.24 主比较为前一次长命中信息对比同配置与命中量的平均概率，Brier 为错过下一批的概率预测均方误差，越低越好。
-1.25 主比较为三点分段对比三点分段加条件净时延修正。分段加平均修正单独用于分辨历史信息的贡献。
-持续流量以 85% 概率延续上一轮长命中的物理副本，独立对照每次重新抽样。每个周期重置，首条记录仅进 cold。
-1.26 同一输入在四种模式中重复，整周期必须四种模式都有效。各模式沿用 1.23 和 1.24 的冻结模型，仅分析客户端时间。
-每项主比较按完整周期分层重采样 5,000 次，区间以本轮校准为条件。严格周期、独立对照和 1.26 仅作描述。
-这是受控双发与离线回放，估计的是相同负载下的单次选择代价，未测在线单发吞吐量或 P99 收益。
+1.24 compares previous long-hit information with the average probability at matched settings and hit length. Brier score measures mean squared error for missing the next batch. Lower is better.
+1.25 compares three-point piecewise fits with and without a conditional net latency correction. A mean correction isolates history.
+Persistent traffic keeps the previous long-hit replica with 85% probability. Independent controls redraw each time. Reset each cycle and classify the first record as cold only.
+1.26 repeats the same inputs across four modes. Require all four to be valid throughout the cycle. Use fixed 1.23 and 1.24 models and client timing only.
+Resample complete cycles by stratum 5,000 times per primary contrast, conditioning on calibration. Strict cycles, independent controls and 1.26 are descriptive.
+Controlled dual dispatch and offline replay estimate individual decisions under fixed loads. Online single-dispatch throughput and P99 gains remain unmeasured.

@@ -1,0 +1,41 @@
+Experiment 1.19 | Fixed requests and batch boundaries
+Verified both hosts and budgets. Interpret alongside deviations below.
+primary  4267 blocks, low budget -222.761 ms, high budget +191.450 ms
+  Expected reversals exceeding 10 ms at both budgets 4267/4267 (100.00%), opposite 0, order and batches matched 4267/4267
+  Thresholds 0 / 10 / 20 ms and expected reversal counts  4267 / 4267 / 4267
+  Median absolute difference in same-order controls 0.449 ms
+primary_matched  4267 blocks, low budget -222.761 ms, high budget +191.450 ms
+  Expected reversals exceeding 10 ms at both budgets 4267/4267 (100.00%), opposite 0, order and batches matched 4267/4267
+primary_A  2136 blocks, low budget -222.632 ms, high budget +191.718 ms
+  Expected reversals exceeding 10 ms at both budgets 2136/2136 (100.00%), opposite 0, order and batches matched 2136/2136
+primary_B  2131 blocks, low budget -222.890 ms, high budget +191.181 ms
+  Expected reversals exceeding 10 ms at both budgets 2131/2131 (100.00%), opposite 0, order and batches matched 2131/2131
+exact  1423 blocks, low budget -222.765 ms, high budget +170.773 ms
+  Expected reversals exceeding 10 ms at both budgets 1423/1423 (100.00%), opposite 0, order and batches matched 1423/1423
+below  1424 blocks, low budget +6.540 ms, high budget +143.206 ms
+  Expected reversals exceeding 10 ms at both budgets 0/1424 (0.00%), opposite 0, order and batches matched 1424/1424
+null  1424 blocks, low budget -0.001 ms, high budget -0.000 ms
+  Expected reversals exceeding 10 ms at both budgets 0/1424 (0.00%), opposite 0, order and batches matched 1424/1424
+Host A completed  34288 dual dispatches, 4273 complete blocks across both budgets, 0 retries.
+Host B completed  34272 dual dispatches, 4265 complete blocks across both budgets, 0 retries.
+A period 1  budget 12288  dual dispatches 4220  invalid 0  order deviations 0  batch deviations 0
+A period 2  budget 24576  dual dispatches 4288  invalid 0  order deviations 0  batch deviations 0
+A period 3  budget 24576  dual dispatches 4292  invalid 0  order deviations 0  batch deviations 0
+A period 4  budget 12288  dual dispatches 4300  invalid 0  order deviations 0  batch deviations 0
+A period 5  budget 12288  dual dispatches 4304  invalid 0  order deviations 0  batch deviations 0
+A period 6  budget 24576  dual dispatches 4288  invalid 0  order deviations 0  batch deviations 0
+A period 7  budget 24576  dual dispatches 4292  invalid 0  order deviations 0  batch deviations 0
+A period 8  budget 12288  dual dispatches 4304  invalid 0  order deviations 0  batch deviations 0
+B period 1  budget 24576  dual dispatches 4204  invalid 0  order deviations 0  batch deviations 0
+B period 2  budget 12288  dual dispatches 4304  invalid 0  order deviations 0  batch deviations 0
+B period 3  budget 12288  dual dispatches 4300  invalid 0  order deviations 0  batch deviations 0
+B period 4  budget 24576  dual dispatches 4284  invalid 0  order deviations 0  batch deviations 0
+B period 5  budget 24576  dual dispatches 4288  invalid 0  order deviations 0  batch deviations 0
+B period 6  budget 12288  dual dispatches 4300  invalid 0  order deviations 0  batch deviations 0
+B period 7  budget 12288  dual dispatches 4308  invalid 0  order deviations 0  batch deviations 0
+B period 8  budget 24576  dual dispatches 4284  invalid 0  order deviations 0  batch deviations 0
+
+Net difference = mean H−L first-token time over two physical swaps minus the same-order control mean. Negative favors H.
+The primary orders after the target are 7168, 3072, 3072 and 3072, 3072, 7168. Budgets are 12288 and 24576. The primary endpoint is the share of blocks below −10 ms at low budget and above +10 ms at high budget.
+Intersect valid blocks across budgets per host and round, retaining deviations. primary_matched requires matching queues and all batches.
+The exact, below and null variants use 6656, 6144 and 3072. Repeated random tokens measure repeatability for these shapes only. They cannot predict online routing, P99 or general reversal probabilities.

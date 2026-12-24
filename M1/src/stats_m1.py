@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import fmean, median
 
 SCENES = ('poisson_fixed', 'poisson_mix', 'burst_mix')
-LABEL = dict(zip(SCENES, ('泊松定长', '泊松变长', '突发变长')))
+LABEL = dict(zip(SCENES, ('Fixed-length Poisson', 'Mixed-length Poisson', 'Bursty mixed lengths')))
 POLICIES = ('S','H','W','HW')
 REPS = 16
 METRICS = ('mean_ms', 'p99_ms', 'rps', 'slo_fraction')
@@ -126,40 +126,40 @@ def analyze(rows,dest):
     save(dest,'contrasts.csv',comp)
     save(dest,'paired.csv',pairs)
     pooled={r['policy']:r for r in summary if r['host']=='AB' and r['scenario']=='equal_mix'}
-    notes=['','双机结果。S 为序号轮换，H 用当前请求成本，W 用在途成本，HW 同时用两项。',
-           '四组在途数不等时均选短。均值与 P99 从计划到达算至首词元，仅含成功请求，先分轮再等权。',
-           '失败一律计入 2 秒 SLO 的分母。吞吐按窗口内完成事件计。命中为每个成功请求的实际平均命中量。']
+    notes=['','Two-host results. S alternates by index, H uses current request cost, W uses in-flight cost, HW uses both.',
+           'All four choose the shorter queue. Mean and P99 measure scheduled arrival to first token among successes, averaged equally by trial.',
+           'Failures count in the 2 s SLO denominator. Throughput counts completions in the window. Hits are mean actual cached tokens per success.']
     for p,x in pooled.items():
-        notes.append(f"{p}　均值 {x['mean_ms']:.3f} ms，P99 {x['p99_ms']:.3f} ms，"
-                     f"命中 {x['mean_hit']:.2f} token，吞吐 {x['rps']:.3f} 次/秒，"
-                     f"SLO {x['slo_fraction']:.4%}，失败 {x['failed']}/{x['offered']}。")
-    notes+=['','实际命中变化按新策略减原策略计算，正值表示多命中，仅作描述。']
+        notes.append(f"{p}  mean {x['mean_ms']:.3f} ms, P99 {x['p99_ms']:.3f} ms, "
+                     f"hits {x['mean_hit']:.2f} tokens, throughput {x['rps']:.3f} requests/s, "
+                     f"SLO {x['slo_fraction']:.4%}, failures {x['failed']}/{x['offered']}.")
+    notes+=['','Descriptive change in actual hits, new minus original. Positive means more reuse.']
     for p,q in (('S','H'),('H','HW'),('S','HW')):
         delta=pooled[q]['mean_hit']-pooled[p]['mean_hit']
         frac=100*(pooled[q]['hit_ratio']-pooled[p]['hit_ratio'])
-        notes.append(f"{q} − {p}　{delta:+.2f} token/请求，输入命中比例变化 {frac:+.3f} 个百分点。")
-    notes+=['','预设主比较。左减右，正值表示右侧平均 TTFT 更短。每个块内三个场景等权。',
-            '两台各 16 个独立种子。主机内配对重抽整块 16,000 次，两项 Bonferroni 校正，双侧区间 97.5%。']
-    labels={'right_faster':'支持右侧更快','right_slower':'支持右侧更慢','unresolved':'方向尚不确定'}
+        notes.append(f"{q} − {p}  {delta:+.2f} tokens/request, change in input hit share {frac:+.3f} percentage points.")
+    notes+=['','Primary contrasts, left minus right. Positive means lower mean TTFT on the right. All three scenarios have equal weight within each block.',
+            'Each host contributes 16 independent seeds. Resample complete paired blocks within host 16,000 times. Two Bonferroni-adjusted contrasts, two-sided intervals at 97.5%.']
+    labels={'right_faster':'right faster','right_slower':'right slower','unresolved':'direction unresolved'}
     for x in comp:
         if x['primary']:
-            notes.append(f"{x['left']} − {x['right']}　{x['estimate']:+.3f} ms，区间 "
-                         f"[{x['low']:+.3f}, {x['high']:+.3f}] ms，"
-                         f"正差 {x['positive_blocks']}/{x['blocks']} 块。{labels[x['direction']]}。")
+            notes.append(f"{x['left']} − {x['right']}  {x['estimate']:+.3f} ms, interval "
+                         f"[{x['low']:+.3f}, {x['high']:+.3f}] ms, "
+                         f"positive in {x['positive_blocks']}/{x['blocks']} blocks. {labels[x['direction']]}.")
     if sum(x['failed'] for x in pooled.values()) or any(r['warm_failures'] for r in rows):
-        notes.append('存在失败。上述比较仅描述成功样本，检查预热、错误和 2 秒截断等待，勿单独宣称系统受益。')
+        notes.append('Failures occurred. These comparisons cover successes only. Review warm-up, errors and 2 s capped latency before claiming a system benefit.')
         for p,x in pooled.items():
-            notes.append(f"{p}　预热失败 {sum(r['warm_failures'] for r in rows if r['policy']==p)} 次，"
-                         f"2 秒截断等待 {x['capped_ms']:.3f} ms，计分失败按 2 秒计。")
-    notes+=['','以下是描述性差值，不能当作额外主检验。正值表示前者耗时更长。']
+            notes.append(f"{p}  warm-up failures {sum(r['warm_failures'] for r in rows if r['policy']==p)} cases, "
+                         f"2 s capped latency {x['capped_ms']:.3f} ms, charging scored failures 2 s.")
+    notes+=['','Descriptive contrasts only. Positive means longer waits for the first policy.']
     for sc in ('equal_mix',*SCENES):
         vals={(x['left'],x['right']):x['estimate'] for x in comp if
               x['host']=='AB' and x['scenario']==sc and x['metric']=='mean_ms'}
-        notes.append(f"{LABEL.get(sc,'三场景等权')}　"+'，'.join(
-            f"{a+'−'+b if b else '交互'} {vals[a,b]:+.3f}" for a,b in COMPARISONS)+' ms。')
-    notes+=['交互为 (S−H)−(W−HW)。正值表示不计在途成本时，加入当前请求成本的平均节省更大。',
-            'H、W 的效果以完整策略比较。平均命中、P99、交互和分组结果均只作诊断。',
-            'W 沿用历史派发时的命中估计，未扣执行进度。状态诊断不能识别单次改派的因果代价。']
+        notes.append(f"{LABEL.get(sc,'Equal scenario weights')}  "+', '.join(
+            f"{a+'−'+b if b else 'interaction'} {vals[a,b]:+.3f}" for a,b in COMPARISONS)+' ms.')
+    notes+=['Interaction = (S−H)−(W−HW). Positive means a larger benefit from current cost when ignoring in-flight cost.',
+            'H and W are evaluated as complete policies. Mean hits, P99, interaction and subgroups are diagnostic.',
+            'W uses dispatch-time hit predictions without progress discounts. State summaries cannot identify the causal cost of one switch.']
     return notes
 
 

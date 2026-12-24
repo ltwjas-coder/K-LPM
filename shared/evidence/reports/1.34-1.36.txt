@@ -1,33 +1,33 @@
-﻿1.34–1.36  双机端到端实验
-双机协议、请求轨迹和逐次选路复核通过。
-A COMPLETED  186/186  []
-B COMPLETED  186/186  []
-共 372 轮，计分窗口内计划 200,058 次请求，失败 0 次。负载为相对标定完成速率的到达率，不能解释成 GPU 利用率。
-按成功请求分别求每轮 P99，再计算配对均值差。前者减后者，正值表示后者较快。
-每台机器 6 个重复，两台共 12 个配对组。1.36 每组先对三个场景等权平均，再整组重采样。
-按主机分层配对重采样 12,000 次。三项主比较经 Bonferroni 校正，单项双侧区间为 98.3333%。
-1.34　70% 固定间隔，static_bayes 减 dyn_bayes +34.001 ms，区间 [+33.644, +34.335] ms。支持后者降低成功请求的每轮 P99 均值。
-1.35　90% 固定间隔，dyn_bayes 减 guard_bayes +28.845 ms，区间 [+5.469, +60.528] ms。支持后者降低成功请求的每轮 P99 均值。
-1.36　70% 三个场景等权，shortest 减 guard_bayes -1.146 ms，区间 [-47.044, +40.824] ms。区间包含零，未能确认差异。
-补充比较只作描述。1.34 静态减动态的差值，贝叶斯权重组减零历史权重组为 +41.023 ms。
-1.35 70% 同样开启保护，Half 减 Bayes 为 -38.145 ms。
-1.35 90% 同样开启保护，Half 减 Bayes 为 +12.458 ms。
-1.36 poisson_fixed 最短队列减带保护的 Bayes 为 -12.720 ms。
-1.36 poisson_mix 最短队列减带保护的 Bayes 为 -8.722 ms。
-1.36 burst_mix 最短队列减带保护的 Bayes 为 +18.005 ms。
-逐轮配对见 paired.csv，完整消融与失败、SLO、吞吐检查见 contrasts.csv。
+1.34–1.36 | Two-host end-to-end experiments
+Protocols, traces and all decisions verified.
+Host A completed 186/186.
+Host B completed 186/186.
+372 trials, 200,058 planned scored arrivals and 0 failures. Load expresses arrival rate relative to calibrated completion rate, independently of GPU utilization.
+Compute P99 among successes per trial, then paired mean differences. Positive first minus second favors the second.
+6 repeats per host give 12 paired groups. For 1.36, average three scenarios equally within each group before resampling.
+Use 12,000 paired draws stratified by host and Bonferroni adjustment across three primary comparisons. Two-sided coverage per comparison is 98.3333%.
+1.34 70% regular, static_bayes minus dyn_bayes +34.001 ms, interval [+33.644, +34.335] ms. Supports lower mean trial P99 for dyn_bayes.
+1.35 90% regular, dyn_bayes minus guard_bayes +28.845 ms, interval [+5.469, +60.528] ms. Supports lower mean trial P99 for guard_bayes.
+1.36 70% equal scenario weights, shortest minus guard_bayes -1.146 ms, interval [-47.044, +40.824] ms. Difference unresolved.
+Descriptive only. For 1.34, static minus dynamic under Bayesian weights minus the same contrast with zero history weight is +41.023 ms.
+1.35 70% with guards on both, Half minus Bayes -38.145 ms.
+1.35 90% with guards on both, Half minus Bayes +12.458 ms.
+1.36 poisson_fixed Shortest minus guarded Bayes -12.720 ms.
+1.36 poisson_mix Shortest minus guarded Bayes -8.722 ms.
+1.36 burst_mix Shortest minus guarded Bayes +18.005 ms.
+Original paired.csv contains trial pairs and contrasts.csv covers ablations, failures, SLO and throughput.
 
-机制诊断，仅作描述。独立校准使用单独前缀，会改变缓存，计时轮没有额外探测请求。
-非对称预热第 1 次探测，64 个副本观测，静态 / 动态绝对误差均值 0.00 / 0.00 token。
-非对称预热第 2 次探测，64 个副本观测，静态 / 动态绝对误差均值 512.00 / 0.00 token。
-对称预热第 1 次探测，64 个副本观测，静态 / 动态绝对误差均值 0.00 / 0.00 token。
-对称预热第 2 次探测，64 个副本观测，静态 / 动态绝对误差均值 0.00 / 0.00 token。
-1.34 在动态贝叶斯实际选中侧，同一批响应的静态 / 动态误差为 550.77 / 0.00 token。
-正式单发只观察被选副本。动态目录记录成功完成的前缀，不能读取真实 KV 淘汰。
-1.35 regular 70% 保护改选 24.49%，最终选忙侧 4.55%，与当前队列的最短队列选择一致 95.39%。
-1.35 regular 90% 保护改选 13.88%，最终选忙侧 1.08%，与当前队列的最短队列选择一致 98.61%。
-1.36 poisson_fixed 70% 保护改选 17.56%，最终选忙侧 1.93%，与当前队列的最短队列选择一致 78.61%。
-1.36 poisson_mix 70% 保护改选 19.10%，最终选忙侧 3.38%，与当前队列的最短队列选择一致 76.45%。
-1.36 burst_mix 70% 保护改选 19.16%，最终选忙侧 3.43%，与当前队列的最短队列选择一致 77.36%。
-保护改选率和最短队列一致率是本轮真实状态下的统计，不等于另一策略闭环运行的轨迹。
-计时按计划到达至首 token，超时、丢弃、HTTP 错误一律计为 SLO 失败。检查 trials.csv 中的发派延迟、预热失败和每轮失败数。
+Mechanism diagnostics only. Separate calibration prefixes perturb the cache. Timed trials contain no extra probes.
+Asymmetric warm-up probe 1, 64 replica observations, static / dynamic MAE 0.00 / 0.00 token.
+Asymmetric warm-up probe 2, 64 replica observations, static / dynamic MAE 512.00 / 0.00 token.
+Symmetric warm-up probe 1, 64 replica observations, static / dynamic MAE 0.00 / 0.00 token.
+Symmetric warm-up probe 2, 64 replica observations, static / dynamic MAE 0.00 / 0.00 token.
+1.34 Static / dynamic errors on identical responses from replicas chosen by dynamic Bayes were 550.77 / 0.00 tokens.
+Single dispatch observes only the chosen replica. The dynamic directory records successful prefixes without observing actual KV eviction.
+1.35 regular 70% guard switches 24.49%, busier replica chosen 4.55%, agreement with Shortest on observed queues 95.39%.
+1.35 regular 90% guard switches 13.88%, busier replica chosen 1.08%, agreement with Shortest on observed queues 98.61%.
+1.36 poisson_fixed 70% guard switches 17.56%, busier replica chosen 1.93%, agreement with Shortest on observed queues 78.61%.
+1.36 poisson_mix 70% guard switches 19.10%, busier replica chosen 3.38%, agreement with Shortest on observed queues 76.45%.
+1.36 burst_mix 70% guard switches 19.16%, busier replica chosen 3.43%, agreement with Shortest on observed queues 77.36%.
+Switch and agreement rates describe actually observed states. Another policy would generate a different trajectory.
+Measure from scheduled arrival to first token. Timeouts, drops and HTTP errors count as SLO misses. Original trials.csv records dispatch lag, warm-up failures and failures by trial.

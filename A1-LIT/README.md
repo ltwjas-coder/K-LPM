@@ -1,51 +1,49 @@
-# A1 进度约束路由还有哪些改进空间
+# Where progress-aware routing can improve
 
-2026-12-24 · 算法线文献调研 · 仅复用 1.37B 的开发统计
+24 December 2026 · Literature review and reuse of 1.37B development counts
 
-**优先检验两侧队长、预计命中、未见首词元请求数都相同的场景。** 这时 A1 保留奇偶轮换，U 还会比较待处理 token 总量。1.37B 的 Shortest 轨迹上，只有 U 偏离轮换的 2,351 次中，1,893 次属于这种情况，占 80.52%。可以直接利用已就绪的同期四臂验证总体差异，再决定是否值得增加局部干预。
+**Start where queue length, predicted hits and the number of requests awaiting a first token all tie.** A1 then alternates and U can still compare pending tokens. Of 2,351 cases where only U changed the alternating choice on Shortest, 1,893 (80.52%) fit this description. Evaluate overall differences under concurrent controls before attributing an effect to one decision.
 
-## 一、最接近 A1 与 U 的公开方法
+## Related methods
 
-这里的 n 是已派发且未登记完成的请求数，P 是其中尚未发布首词元的请求数，h 是当前请求在候选侧的预计命中量。U 把当前预计未命中量与该侧 P 条请求各自在派发时预计的未命中量相加。A1 和 U 都在 n 不等时先选短侧。[原始实现](../A1/a1.py) · [开发口径](../A1/README.md)
+Here n counts dispatched requests without registered completion, P counts those without first-token publication and h is predicted reuse for the arriving request. U adds current predicted misses to the dispatch-time misses of the P requests. A1 and U both prefer smaller n. [Implementation](../A1/a1.py) · [Definitions](../A1/README.md)
 
-| 来源 | 核对到的机制 | 对本项目的意义 |
+| Source | Mechanism | Implication |
 |---|---|---|
-| [PressureCache，§3.7 式 22–32](https://arxiv.org/html/2612.13943v1#S3.SS7) | 派发时登记预计未缓存 token，在收到首个有内容的响应或请求终止时移除。关闭资源压力惩罚后，用在途未完成预填充量加当前未命中量评分，还有热副本筛选、饱和放宽和按实例 ID 破同分。 | 与 U 的工作量计算非常接近。我们的 n 优先、同分奇偶和首词元事件定义需要单列。不能把 U 的累加公式单独当成创新。 |
-| [NVIDIA Dynamo v1.7.1，Active Load Modeling](https://docs.nvidia.com/dynamo/v1.7.1/knowledge-base/modular-components/router/routing-concepts) | 默认把有效预填充量保留到首个输出词元。可选 AIS 使用预计时长和最早活跃请求的时间来折减总积压，处理乱序完成。完整路由还考虑解码、缓存收益和负载。 | 可将 U 作为离散记账对照。连续折减应单独验证，同一段墙钟时间不能给每条排队请求各扣一遍。 |
-| [llm-d Token Load Scorer](https://github.com/llm-d/llm-d-router/blob/main/pkg/epp/framework/plugins/scheduling/scorer/tokenload/README.md) | 合并在途 token 和当前未缓存 token，按阈值归一化并截断。 | 两侧都超阈值时该打分项会同分。仅凭打分器说明不能断言事件口径与 U 完全一致。 |
-| [LMetric，OSDI 2026](https://www.usenix.org/conference/osdi26/presentation/zhang-dingyan) · [论文 §5.1](https://arxiv.org/html/2603.15202v3#S5.SS1) · [作者代码](https://github.com/blitz-serving/blitz-router) | 用包含排队预填充负担的 P-token 乘以批大小 BS，作者仓库使用提供逐步指标的修改版 vLLM。 | 若把 BS 简化为 n+1，且保留只在 n 相等时打分的规则，两边乘数相同，排序仍等于 U。不能据此声称复现 LMetric。真实对照需核对引擎反馈、队列和运行集、更新时刻及同分处理。 |
+| [PressureCache, §3.7, equations 22–32](https://arxiv.org/html/2612.13943v1#S3.SS7) | Register predicted uncached tokens at dispatch and remove at first content or termination. Without the pressure penalty, score pending prefill plus current misses. Also filter hot replicas, relax saturation constraints and break ties by instance ID. | Closely related to U. Queue priority, parity and event definitions differ. The sum alone cannot support a novelty claim. |
+| [NVIDIA Dynamo v1.7.1, Active Load Modeling](https://docs.nvidia.com/dynamo/v1.7.1/knowledge-base/modular-components/router/routing-concepts) | Retain effective prefill through first output by default. Optional AIS discounts aggregate backlog using expected duration and earliest active request time, handling out-of-order completions. Routing also considers decode, cache benefit and load. | Compare continuous discounts against U. Avoid crediting the same elapsed time to every queued request. |
+| [llm-d Token Load Scorer](https://github.com/llm-d/llm-d-router/blob/main/pkg/epp/framework/plugins/scheduling/scorer/tokenload/README.md) | Combine in-flight and current uncached tokens, normalize and clip at a threshold. | Both sides may saturate. The scorer description alone does not establish identical event semantics. |
+| [LMetric, OSDI 2026](https://www.usenix.org/conference/osdi26/presentation/zhang-dingyan) · [§5.1](https://arxiv.org/html/2603.15202v3#S5.SS1) · [Code](https://github.com/blitz-serving/blitz-router) | Multiply P-token, including queued prefill, by batch size BS. A modified vLLM supplies per-step metrics. | Replacing BS with n+1 only on equal n gives identical multipliers and U's ranking. A reproduction requires actual engine feedback, queue and running sets, update timing and tie handling. |
 
-**一个移植陷阱。** PressureCache 将预计命中比例至少 0.8 的副本视为热候选。按本项目[输入长度](../M1/src/design.py)与[命中目录](../M1/src/router.py)，最高预测比例为 3,072 / 6,144 = 0.5。照搬阈值时热集合恒空。按其公式，关闭压力惩罚后就只剩对全部候选比较工作量。这里说的是客户端预测上限，未对实际 KV 命中率设上限。
+PressureCache considers a predicted hit fraction of at least 0.8 hot. The [input design](../M1/src/design.py) and [directory](../M1/src/router.py) here permit at most 3,072 / 6,144 = 0.5. The hot set would always be empty. With the pressure penalty off, this leaves workload comparison across all candidates. The bound applies to the client prediction only.
 
-## 二、别人怎样处理总量相同、实际等待不同
+## Why equal totals can hide different waits
 
-1. **区分请求组成和总量。** [ServiceDebt，§2–4](https://arxiv.org/html/2612.15521v1) 把当前请求的空闲成本与背景干扰分开。作者控制复用前缀并近似固定剩余 token 总量，从 1 条背景请求换到 4 条，探针 TTFT 从 176.3 变为 295.8 ms。其模型还使用请求年龄与工作量分布，超出标定并发范围时整次回退。在 Qwen3-4B 的 8 请求/秒条件下，独立使用该估计器虽降低离线误差，在线表现仍落后于 Token Pressure。该实验改变了并发数，无法直接回答我们的等 n 问题。
-2. **推演目标能否进入下一批。** [BEA，§4.1](https://arxiv.org/html/2607.18253v2#S4.SS1) 从引擎逐步快照获得驻留请求和剩余提示词元，按预算、准入上限和 KV 空间模拟到目标首词元。当前 EVT 仅提供客户端可见的进度。项目的 1.19 与 1.22C 已有错批证据，下一步可由 M2-BATCH 核对实际入批，单靠 P 或 U 不能还原批次。
-3. **控制在什么负载下追求命中。** [DualMap，§3.2](https://arxiv.org/html/2602.06502v1#S3.SS2) 优先维持缓存亲和，预计违反 TTFT 服务目标时转向轻载侧。[Fairway](https://arxiv.org/html/2611.02082v1) 在等待相对自身预填充时间变长时加强公平性。[k-LPM](https://arxiv.org/html/2502.04677v4) 周期性服务最老请求。后两者控制副本内调度。当前主指标是全量均值，2 秒 SLO 是辅助指标，不能直接把 SLO 达标当作均值改善。
-4. **纳入对后续请求的影响。** [Preble，§4.2](https://arxiv.org/html/2407.00023v1#S4.SS2) 估计缓存逐出带来的重算成本并在分派后调整负载。[CacheRoute](https://arxiv.org/html/2608.19677v1) 按热键需求规划驻留位置，其受控 8B 试验中单加亲和提高了命中率，容量没有提高。项目 1.37B 的 Split 相对 Shortest 每请求多命中 45.84 token，平均 TTFT 却增加 7.325 ms。可能机制需交给 M3A 的后续 32 条窗口验证，没有逐出记录时不归因于 KV 淘汰。[本地证据](../EXPERIMENT_LOG.md)
+1. **Composition.** [ServiceDebt, §§2–4](https://arxiv.org/html/2612.15521v1) separates idle cost from interference. With controlled prefix reuse and similar remaining tokens, increasing background concurrency from one to four raised probe TTFT from 176.3 to 295.8 ms. Its model uses ages and workload distributions and falls back outside calibrated concurrency. At 8 requests/s on Qwen3-4B the standalone estimator reduced offline error yet trailed Token Pressure online. Varying concurrency leaves the equal-n question open.
+2. **Admission.** [BEA, §4.1](https://arxiv.org/html/2607.18253v2#S4.SS1) uses step snapshots of resident requests and remaining prompt tokens to simulate budgets, admission limits and KV space through the first token. EVT has client observations only. Experiments 1.19 and 1.22C motivate checking actual admission in M2-BATCH. P and U alone cannot reconstruct batches.
+3. **Load.** [DualMap, §3.2](https://arxiv.org/html/2602.06502v1#S3.SS2) favors affinity until a predicted TTFT objective violation. [Fairway](https://arxiv.org/html/2611.02082v1) increases fairness as waiting grows relative to prefill. [k-LPM](https://arxiv.org/html/2502.04677v4) periodically serves the oldest request. The latter two schedule within a replica. Here the primary metric is overall mean TTFT. A better 2 s SLO attainment rate need not lower it.
+4. **Future arrivals.** [Preble, §4.2](https://arxiv.org/html/2407.00023v1#S4.SS2) estimates eviction costs and adjusts load after dispatch. [CacheRoute](https://arxiv.org/html/2608.19677v1) plans placement using hot-key demand. Affinity alone improved hits without increasing capacity in its controlled 8B test. In [1.37B](../EXPERIMENT_LOG.md), Split gained 45.84 cached tokens per request over Shortest and added 7.325 ms to mean TTFT. M3A proposes following 32 subsequent arrivals. Eviction would require separate evidence.
 
-## 三、从已有数据分清哪些选择真的不同
+## Which decisions differ?
 
-两副本条件下，相对 S 改派就只有另一个方向。设 A1、U 各自偏离 S 的次数为 a、u，彼此分歧数为 d，则共同改派数为 (a + u − d) / 2。下表在每条历史轨迹上重新套用 S、A1、U，均取额外发布延迟为 0 的假设。每行分母 62,388，不跨轨迹或延迟累加。
+With two replicas, any two deviations from S must agree. If A1 and U deviate a and u times and disagree d times, their common deviations number (a + u − d) / 2. Each row projects all three rules at zero added delay on 62,388 states. Keep rows and lag assumptions separate.
 
-| 状态来源 | 均沿用 S | 均偏离 S | 只有 A1 改派 | 只有 U 改派 | 其中 h、P 均相同 | 占只有 U 改派 |
+| Trace | Both keep S | Both switch | A1 only | U only | U only with equal h and P | Share of U only |
 |---|---:|---:|---:|---:|---:|---:|
 | Shortest | 55,385 | 4,317 | 335 | 2,351 | 1,893 | 80.52% |
 | Split | 54,225 | 5,742 | 362 | 2,059 | 1,178 | 57.21% |
 | guard_bayes | 53,682 | 6,106 | 367 | 2,233 | 1,305 | 58.44% |
 
-在 Shortest 状态上，1,893 次占全部计分到达的 3.03%，占全部 A1/U 分歧的 70.48%。原来报告的 2,753 / 2,765 是限定在 A1 与 H 不同的子组。三种分母回答不同问题。80.52% 也随轨迹变化，不能直接当作 A1 上线后的覆盖率。
+On Shortest, 1,893 represents 3.03% of arrivals and 70.48% of A1/U disagreements. The earlier 2,753/2,765 agreement conditions on A1 differing from H. The 80.52% share varies by trajectory and cannot predict coverage under live A1.
 
-## 四、建议的验证顺序
+## Evaluation order
 
-**先按原计划保留 S、H、U、A1。** 在各臂自身轨迹上单独统计 n、h、P 全相同但 U 严格偏好对侧的比例，再分各一条与各至少两条在途。报告主机、场景、发布滞后和回退。同期整体差值能评价策略，不能把各策略事后进入的子组直接相减来解释因果。1.38 验收后再决定 short_split。
+Keep S, H, U and A1. On each arm's own trajectory, measure when n, h and P tie and U strictly favors the opposite side. Separate one request per side from at least two. Report host, scenario, publication lag and fallback. Compare full policies concurrently. Conditioning on states they create can bias subgroup comparisons. Decide on short_split after 1.38.
 
-**若该子组覆盖稳定，优先检验只改一次选边。** 以每轮首次满足上述条件为触发点，锁定决策快照后随机选 S 侧或 U 侧，此后两组恢复相同策略。比较目标与其后 32 条的累计 TTFT，差值定义为 S 侧起始减 U 侧起始。保留未触发、失败及窗口不完整的轮次。与 M2C 的 P 不同、M3A 的双空闲高低命中分别报告。这是候选设计，尚未立项或采样。
+If coverage is stable, randomize the first eligible choice between S and U after locking the snapshot. Resume one common policy afterward. Compare cumulative TTFT for the target and the next 32, S start minus U start. Keep absent triggers, failures and short windows. Treat this proposal separately from unequal P in M2C and idle hit differences in M3A.
 
-**若 U 的方向经常被反馈延迟改变，再考虑剩余时间。** 先将静态 U 与按最早在途请求折减积压的规则放在同一批状态上观察，记录排序是否稳定。若两侧 P 和总量也一样，可进一步看请求组成。例如两侧分别有 [6144, 3072] 与 [5120, 4096] 个预计未命中 token，均两条、总量均 9216。此时要检查先后、组批与剩余进度，不能仅凭最大值断言快慢。校准范围外回退到已验证的基线。先复用 M2A、M2C、M2-BATCH 的证据，再决定是否推进 A2。
+If delay often reverses U, compare static U with a discount for the oldest active request on identical states. Even equal P and total work can conceal different compositions. For example, [6144, 3072] and [5120, 4096] each total 9216 across two requests. Check order, batching and progress before interpreting maxima. Fall back outside calibration. Consult M2A, M2C and M2-BATCH before A2.
 
-## 证据与边界
+This targeted review establishes neither priority nor superiority over U. Published results refer to their respective setups.
 
-本次为定向调研。论文版本与工程文档见各段链接，预印本的数值只描述其原实验。未发现可直接证明这套 n 优先、h 与 P 同时不差才偏离轮换的规则优于 U 的证据，也不能据这次检索断言首创。
-
-[分解表](overlap.csv) · [核对脚本](overlap.py) · [1.37B 汇总](../A1/evidence/summary137.csv) · [1,080 组输入](../A1/evidence/shadow137.csv)。在项目根目录运行 `python -B -X utf8 A1-LIT/overlap.py`。脚本按 SHA-256 核对两份输入并交叉核对全部分组与 9 行汇总。分解表 SHA-256 为 `85f5f1a01e0d08fc5972aa4968b8d3f77a3fe896040b1f7a9ab67601fbc76822`。没有新增请求、反事实 TTFT 或独立实验。
+[Decomposition](overlap.csv) · [Script](overlap.py) · [Summary](../A1/evidence/summary137.csv) · [1,080 groups](../A1/evidence/shadow137.csv). Run `python -B -X utf8 A1-LIT/overlap.py` at the root. It verifies both input hashes and all groups against nine summary rows. Output SHA-256 is `85f5f1a01e0d08fc5972aa4968b8d3f77a3fe896040b1f7a9ab67601fbc76822`. No new requests or counterfactual latencies were generated.
